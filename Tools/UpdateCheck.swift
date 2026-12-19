@@ -91,7 +91,7 @@ enum UpdateCheck {
                 }
             },
             relaunch: { log.relaunched.append($0) }
-        ))
+        ), defaults: UserDefaults(suiteName: root.appending(path: "preferences").path)!)
         updater.isScreenLocked = { locked }
         await updater.check()
         await updater.install()

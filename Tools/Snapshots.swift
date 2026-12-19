@@ -40,7 +40,7 @@ enum Snapshots {
         // A path as the suite name keeps the file out of the user's Preferences folder.
         guard let defaults = UserDefaults(suiteName: scratch.appending(path: "preferences").path) else { return }
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        let model = AppModel(directory: scratch, defaults: defaults, keyStore: SampleKeyStore(), updates: try sampleUpdates()) { _ in LAContext() }
+        let model = AppModel(directory: scratch, defaults: defaults, keyStore: SampleKeyStore(), updates: try sampleUpdates(defaults)) { _ in LAContext() }
 
         for step in OnboardingView.Step.allCases {
             try await save(OnboardingView(model: model, onFinish: {}, startAt: step), "setup-\(step.rawValue + 1)-\(step)", to: output)
@@ -68,7 +68,7 @@ enum Snapshots {
     }
 
     /// Finds a made-up version without connecting to anything.
-    private static func sampleUpdates() throws -> Updater {
+    private static func sampleUpdates(_ defaults: UserDefaults) throws -> Updater {
         let key = Curve25519.Signing.PrivateKey(), address = URL(string: "https://example.invalid/")!
         let file = try JSONEncoder().encode(SignedUpdate(UpdateManifest(
             bundleID: "sample", version: "1.2.0", minimumSystem: "15.0", archive: address, size: 1, sha256: String(repeating: "0", count: 64), page: address
@@ -76,7 +76,7 @@ enum Snapshots {
         return Updater(source: UpdateSource(
             feed: address, publicKey: key.publicKey.rawRepresentation, version: "1.1.0", bundleID: "sample", system: "15.0.0", app: address,
             fetch: { _ in file }, download: { _, _, _ in AsyncThrowingStream { $0.finish() } }, relaunch: { _ in }
-        ))
+        ), defaults: defaults)
     }
 
     private static func addSamples(to model: AppModel) throws {

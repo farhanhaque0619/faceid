@@ -21,12 +21,13 @@ final class Updater {
 
     private(set) var state = State.idle
     static let lastCheckKey = "lastUpdateCheck"
-    @ObservationIgnored private var lastCheck = UserDefaults.standard.object(forKey: lastCheckKey) as? Date
+    @ObservationIgnored private var lastCheck: Date?
     /// Replacing and reopening the app at the lock screen would leave the Mac without
     /// face unlock until you sign in to Glance again.
     @ObservationIgnored var isScreenLocked: () -> Bool = { false }
 
     private let source: UpdateSource
+    private let defaults: UserDefaults
     var version: String { source.version }
     /// False in copies built without an update address. Those never connect.
     var isAvailable: Bool { source.feed != nil && source.publicKey != nil }
@@ -37,7 +38,11 @@ final class Updater {
         }
     }
 
-    init(source: UpdateSource = .live) { self.source = source }
+    init(source: UpdateSource = .live, defaults: UserDefaults = .standard) {
+        self.source = source
+        self.defaults = defaults
+        lastCheck = defaults.object(forKey: Self.lastCheckKey) as? Date
+    }
 
     /// Piggybacks on launches and unlocks, so there's no timer.
     func checkIfDue(enabled: Bool) {
@@ -58,7 +63,7 @@ final class Updater {
             case .refuse: throw SignedUpdate.Problem.malformed
             }
             lastCheck = Date()
-            UserDefaults.standard.set(lastCheck, forKey: Self.lastCheckKey)
+            defaults.set(lastCheck, forKey: Self.lastCheckKey)
         } catch is SignedUpdate.Problem {
             state = .failed("The update information isn't signed correctly, so Glance ignored it.", page: nil)
         } catch {
