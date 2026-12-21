@@ -114,6 +114,7 @@ final class MediaService {
 
     /// Also when the island opens, because a pause grows old without an event.
     func publish() {
+        Wakeups.note("music")
         let source = picker.current, now = MonotonicClock.now()
         if sources != picker.sources { sources = picker.sources }
         let isNewSong = current?.title != source?.title || current?.id != source?.id

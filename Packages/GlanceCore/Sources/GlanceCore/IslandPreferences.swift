@@ -83,7 +83,7 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
     }
 
     public struct Media: Codable, Sendable, Equatable {
-        public static let lingerRange = 0.0...30.0, peekRange = 1.0...6.0, heightRange = 0.35...0.8
+        public static let lingerRange = 0.0...30.0, peekRange = 1.0...6.0, heightRange = 0.35...0.8, idleRange = 1...30
         public enum Wave: String, Codable, CaseIterable, Sendable {
             case cover, white
             public var title: String { self == .cover ? "Cover colors" : "White" }
@@ -99,6 +99,11 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
         public var leftButton = PlayerOption.shuffle
         /// The progress bar.
         public var bar = Wave.white
+        /// The full-screen player as a screen saver, while music plays and nobody touches the Mac.
+        public var opensWhenIdle = false
+        public var idleMinutes = 3
+        /// Without this, the display goes dark when it always does.
+        public var keepsDisplayOn = false
         public var showsOnLockScreen = true
         /// Where the lock screen's player is, from the top (0) to the bottom (1).
         public var lockScreenHeight = 0.68
@@ -115,6 +120,9 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
             c.read(.wave, &wave)
             c.read(.bar, &bar)
             c.read(.leftButton, &leftButton)
+            c.read(.opensWhenIdle, &opensWhenIdle)
+            c.read(.idleMinutes, &idleMinutes, in: Self.idleRange)
+            c.read(.keepsDisplayOn, &keepsDisplayOn)
             c.read(.showsOnLockScreen, &showsOnLockScreen)
             c.read(.lockScreenHeight, &lockScreenHeight, in: Self.heightRange)
         }
@@ -143,6 +151,10 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
     public var overshoots = true
     public var showsOutputDevice = true
     public var showsTimerPage = true
+    public var focusPlan = FocusPlan()
+    public var showsFocusTimer = false
+    public var showsMutedMicrophone = true
+    public var shortcuts = Shortcuts()
     public var sound = Level()
     public var display = Level()
     public var keyboard = Level()
@@ -173,6 +185,10 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
         c.read(.overshoots, &overshoots)
         c.read(.showsOutputDevice, &showsOutputDevice)
         c.read(.showsTimerPage, &showsTimerPage)
+        c.read(.focusPlan, &focusPlan)
+        c.read(.showsFocusTimer, &showsFocusTimer)
+        c.read(.showsMutedMicrophone, &showsMutedMicrophone)
+        c.read(.shortcuts, &shortcuts)
         c.read(.sound, &sound)
         c.read(.display, &display)
         c.read(.keyboard, &keyboard)

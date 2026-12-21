@@ -13,6 +13,18 @@ public struct CountdownTimer: Codable, Sendable, Equatable {
     /// A timer that ended longer ago, while the Mac was off, isn't worth an alarm.
     public static let grace: TimeInterval = 600
 
+    /// Set while this is one part of a focus session.
+    public private(set) var focus: Focus?
+    public struct Focus: Codable, Sendable, Equatable {
+        public var plan: FocusPlan
+        /// Counts work and breaks alike, from 0.
+        public var step: Int
+        public var part: FocusPlan.Part { plan.part(at: step) }
+        /// "2 of 4".
+        public var round: Int { step / 2 % plan.rounds + 1 }
+    }
+    public var isBreak: Bool { focus.map { $0.part != .work } ?? false }
+
     /// As it was set, for the ring and for "again".
     public private(set) var length: TimeInterval
     public private(set) var state: State
@@ -20,6 +32,20 @@ public struct CountdownTimer: Codable, Sendable, Equatable {
     public init(minutes: Int, at now: Date) {
         length = TimeInterval(min(max(minutes, Self.minutesRange.lowerBound), Self.minutesRange.upperBound) * 60)
         state = .running(until: now.addingTimeInterval(length))
+    }
+
+    public init(focus plan: FocusPlan, at now: Date) {
+        self.init(minutes: plan.minutes(of: .work), at: now)
+        focus = Focus(plan: plan, step: 0)
+    }
+
+    /// The next part of a focus session. It starts now and not when the last one ended,
+    /// so a Mac that slept meanwhile doesn't owe you anything.
+    public mutating func next(at now: Date) {
+        guard var focus else { return }
+        focus.step += 1
+        self = CountdownTimer(minutes: focus.plan.minutes(of: focus.part), at: now)
+        self.focus = focus
     }
 
     public var end: Date? { if case .running(let end) = state { end } else { nil } }
@@ -69,5 +95,41 @@ public struct CountdownTimer: Codable, Sendable, Equatable {
     public static func name(_ length: TimeInterval) -> String {
         let minutes = Int((length / 60).rounded()), hours = minutes / 60
         return [hours > 0 ? "\(hours) hr" : nil, minutes % 60 > 0 || hours == 0 ? "\(minutes % 60) min" : nil].compactMap { $0 }.joined(separator: " ")
+    }
+}
+
+/// Work and breaks in turn, with a longer break after some rounds. Runs until you stop it.
+public struct FocusPlan: Codable, Sendable, Equatable {
+    public enum Part: Sendable { case work, rest, longRest }
+    public static let workRange = 1...180, restRange = 1...60, roundsRange = 1...10
+
+    public var work = 25, rest = 5, longRest = 15
+    /// How many rounds of work lead to the longer break.
+    public var rounds = 4
+
+    public init() {}
+    public init(from decoder: any Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func read(_ key: CodingKeys, _ range: ClosedRange<Int>, _ fallback: Int) -> Int {
+            min(max(((try? c.decodeIfPresent(Int.self, forKey: key)) ?? nil) ?? fallback, range.lowerBound), range.upperBound)
+        }
+        work = read(.work, Self.workRange, work)
+        rest = read(.rest, Self.restRange, rest)
+        longRest = read(.longRest, Self.restRange, longRest)
+        rounds = read(.rounds, Self.roundsRange, rounds)
+    }
+
+    public func part(at step: Int) -> Part {
+        if step.isMultiple(of: 2) { return .work }
+        return (step + 1) / 2 % max(rounds, 1) == 0 ? .longRest : .rest
+    }
+
+    public func minutes(of part: Part) -> Int {
+        switch part {
+        case .work: work
+        case .rest: rest
+        case .longRest: longRest
+        }
     }
 }

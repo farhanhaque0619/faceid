@@ -45,7 +45,7 @@ final class IslandView: NSView {
     var onClick: (() -> Void)?
     var onSwipe: ((SwipeTracker.Action) -> Void)?
     private var swipe = SwipeTracker()
-    private var isPointerInside = false
+    private(set) var isPointerInside = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -190,15 +190,15 @@ final class IslandView: NSView {
         }
         guard !kind.isEmpty else { return }
         let isFirst = wings == nil, content = wings ?? WingsContent(scale: scale)
-        func showMedia(_ glance: MediaGlance?, _ timer: CountdownTimer?, peeks: Bool) {
-            content.show(glance, timer: timer, cover: cover, peeks: peeks, white: preferences.media.wave == .white, anchor: anchor, isFirst: isFirst)
+        func showMedia(_ glance: MediaGlance?, _ extras: IslandExtras, peeks: Bool) {
+            content.show(glance, extras: extras, cover: cover, peeks: peeks, white: preferences.media.wave == .white, anchor: anchor, isFirst: isFirst)
         }
         switch next {
         case .level(let reading): content.show(reading, options: preferences[reading.kind], showsDevice: preferences.showsOutputDevice, anchor: anchor, isFirst: isFirst)
         case .notice(let notice): content.show(notice, anchor: anchor)
-        case .media(let glance, let timer): showMedia(glance, timer, peeks: false)
-        case .peek(let glance, let timer): showMedia(glance, timer, peeks: true)
-        case .timer(let timer): showMedia(nil, timer, peeks: false)
+        case .media(let glance, let extras): showMedia(glance, extras, peeks: false)
+        case .peek(let glance, let extras): showMedia(glance, extras, peeks: true)
+        case .status(let extras): showMedia(nil, extras, peeks: false)
         default: break
         }
         guard isFirst else { return }
@@ -250,7 +250,7 @@ final class IslandView: NSView {
         case .hidden, .idle, .scan(.hidden), .scan(.resting), .page: "Glance"
         case .level(let reading): "\(reading.kind == .sound ? "Volume" : reading.kind == .display ? "Brightness" : "Keyboard light") \(reading.percentage) percent"
         case .media(let glance, _), .peek(let glance, _): "\(glance.isPlaying ? "Playing" : "Paused"): \(glance.line)"
-        case .timer: "Timer running"
+        case .status(let extras): [extras.isMuted ? "Microphone muted" : nil, extras.timer == nil ? nil : "Timer running"].compactMap { $0 }.joined(separator: ", ")
         case .notice(let notice): [notice.title, notice.detail].compactMap { $0 }.joined(separator: ", ")
         case .scan(.looking): "Looking for your face"
         case .scan(.comparing): "Checking"
@@ -387,7 +387,7 @@ final class IslandView: NSView {
         switch scene {
         case .page(let page): (isOpen, hasSong) = (true, page == .nowPlaying)
         case .media, .peek: (hasNotice, hasSong) = (true, true)
-        case .timer: break
+        case .status: break
         case .level, .notice: hasNotice = true
         case .idle: break
         case .hidden, .scan: return

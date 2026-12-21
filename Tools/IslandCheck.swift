@@ -2,6 +2,7 @@
 // a hang at the lock screen leads to, what happens without permission, and what
 // waiting costs. Reads the Mac's levels and changes none. Run by scripts/island-check.sh.
 import AppKit
+import Carbon.HIToolbox
 import GlanceCore
 import IOKit.pwr_mgt
 import os
@@ -64,6 +65,7 @@ enum IslandCheck {
         await checkDevices()
         await checkSwitches()
         await checkPlayers(defaults, screen)
+        await checkShortcutsAndSaver()
 
         print("Other notch apps")
         let running = NSWorkspace.shared.runningApplications.first { NotchRivals.known.contains($0.bundleIdentifier ?? "") }
@@ -124,12 +126,18 @@ enum IslandCheck {
         // The first look at the devices loads a few frameworks. What counts is what goes on after that.
         let first = usage()
         await nap(8)
+        Wakeups.reset()
         let before = usage()
         print(String(format: "        settling down: %.0f ms of work in 8 s", (before.cpu - first.cpu) * 1000))
         await nap(20)
         let after = usage()
         print(String(format: "        20 s: %.4f%% of one core, %d wakeups", (after.cpu - before.cpu) / 20 * 100, after.wakeups - before.wakeups))
-        check("costs nothing worth mentioning", (after.cpu - before.cpu) / 20 < 0.001)
+        print("        because of: \(Wakeups.counts.isEmpty ? "nothing of Glance's" : Wakeups.counts.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))")
+        // Switching desktops or apps meanwhile is work that you caused, and it is reported as such.
+        let outside = ["desktops or screens", "apps opened or quit", "notch"], ownOnly = Wakeups.counts.filter { !outside.contains($0.key) }.isEmpty
+        let events = max(Wakeups.counts["desktops or screens", default: 0] + Wakeups.counts["apps opened or quit", default: 0], 1), cost = after.cpu - before.cpu
+        check("costs nothing worth mentioning", cost / 20 < 0.001 || (ownOnly && cost / Double(events) < 0.015),
+              cost / 20 < 0.001 ? "" : String(format: "%.0f ms for each thing you did", cost / Double(events) * 1000))
         settings.values.island.isOn = false
         island.update()
         await nap(1)
@@ -296,6 +304,54 @@ enum IslandCheck {
         settings.values.island.isOn = false
         notch.update(isSuspended: false)
         await nap(1)
+    }
+
+    private static func checkShortcutsAndSaver() async {
+        print("Keyboard shortcuts")
+        let system = Hotkeys.system()
+        print("        macOS has \(system.count) of its own on. Glance's: \(ShortcutAction.allCases.compactMap { Shortcuts.standard[$0].map(Hotkeys.name) }.joined(separator: " "))")
+        check("none of Glance's is one of macOS's", ShortcutAction.allCases.allSatisfy { Shortcuts.standard[$0]?.problem(system: system, others: []) == nil })
+        let keys = Hotkeys()
+        var pressed: [ShortcutAction] = []
+        keys.onPress = { pressed.append($0) }
+        keys.update(Shortcuts(), isWanted: true)
+        check("all three are taken", keys.count == 3 || NSWorkspace.shared.isVoiceOverEnabled, "\(keys.count)")
+        // As if the keys were pressed: the same message macOS sends, only to this app.
+        for id in [UInt32(3), 1] {
+            var event: EventRef?, key = EventHotKeyID(signature: 0x476C_616E, id: id)
+            CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), 0, EventAttributes(kEventAttributeNone), &event)
+            if let event {
+                SetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), MemoryLayout<EventHotKeyID>.size, &key)
+                SendEventToEventTarget(event, GetEventDispatcherTarget())
+                ReleaseEvent(event)
+            }
+        }
+        await nap(0.2)
+        check("a press does what it says", pressed == [.muteMicrophone, .openNotch], "\(pressed)")
+        keys.isPaused = true
+        check("none while one is being typed in Settings", keys.count == 0)
+        keys.isPaused = false
+        var fewer = Shortcuts()
+        fewer[.fullScreen] = nil
+        keys.update(fewer, isWanted: true)
+        check("one removed is gone", keys.count == 2 || NSWorkspace.shared.isVoiceOverEnabled)
+        keys.update(fewer, isWanted: false)
+        check("locked or off, there are none", keys.count == 0)
+
+        print("Screen saver")
+        let idle = PlayerSaver.idleTime()
+        print(String(format: "        last input %.1f s ago", idle))
+        check("can tell how long nobody touched the Mac", idle >= 0 && idle < 86_400)
+        let before = PlayerSaver.isDisplayHeld(), film = Process()
+        film.executableURL = URL(filePath: "/usr/bin/caffeinate")
+        film.arguments = ["-d", "-t", "8"]
+        try? film.run()
+        await nap(0.5)
+        let during = PlayerSaver.isDisplayHeld()
+        film.terminate()
+        film.waitUntilExit()
+        await nap(0.3)
+        check("stays away while another app keeps the display on, as for a film", during && PlayerSaver.isDisplayHeld() == before, "before \(before), during \(during)")
     }
 
     private static func windows() -> [NSWindow] { NSApp.windows.filter { $0 is OverlayPanel && $0.isVisible } }

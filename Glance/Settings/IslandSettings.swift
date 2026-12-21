@@ -52,6 +52,19 @@ struct IslandSettings: View {
                     Text("The last page of the notch. You can also start a timer by right-clicking the notch. It rings while your Mac is awake, or as soon as it wakes up.")
                 }
             }
+            Section {
+                PlanStepper("Work", $model.preferences.island.focusPlan.work, FocusPlan.workRange, step: 5)
+                PlanStepper("Break", $model.preferences.island.focusPlan.rest, FocusPlan.restRange, step: 1)
+                PlanStepper("Long break", $model.preferences.island.focusPlan.longRest, FocusPlan.restRange, step: 5)
+                PlanStepper("Long break after", $model.preferences.island.focusPlan.rounds, FocusPlan.roundsRange, step: 1, unit: "rounds")
+            } header: { Text("Focus timer") } footer: { Text("Work and breaks take turns until you stop them. The same numbers are on the timer page, under Focus.") }
+            Section("Microphone") {
+                Toggle(isOn: $model.preferences.island.showsMutedMicrophone) {
+                    Text("Remind me while the microphone is muted")
+                    Text("A red microphone beside the notch. In full screen it shows only while an app is listening, as during a call.")
+                }
+            }
+            ShortcutSection(model: model)
             Section("Shape") {
                 Toggle(isOn: $model.preferences.island.showsOutline) {
                     Text("Outline")
@@ -93,6 +106,28 @@ struct IslandStatusRow: View {
         LabeledContent { action() } label: {
             Label { Text(title); Text(detail) } icon: { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange) }
         }
+    }
+}
+
+/// A number with arrows. Bigger steps from ten on, but always on a round number.
+private struct PlanStepper: View {
+    let title: String, range: ClosedRange<Int>, step: Int, unit: String
+    @Binding var value: Int
+
+    init(_ title: String, _ value: Binding<Int>, _ range: ClosedRange<Int>, step: Int, unit: String = "min") {
+        (self.title, self.range, self.step, self.unit) = (title, range, step, unit)
+        _value = value
+    }
+
+    var body: some View {
+        LabeledContent(title) {
+            Stepper { Text("\(value) \(value == 1 && unit == "rounds" ? "round" : unit)").monospacedDigit() } onIncrement: { move(1) } onDecrement: { move(-1) }
+        }
+    }
+
+    private func move(_ direction: Int) {
+        let size = value < 10 || (value == 10 && direction < 0) ? 1 : step
+        value = min(max(value + direction * size, range.lowerBound), range.upperBound)
     }
 }
 
@@ -175,6 +210,19 @@ struct MediaSettings: View {
                     } label: {
                         Text("Full-screen player")
                         Text("Right-click the notch to open it. Escape closes it, Space plays and pauses, the arrow keys skip.")
+                    }
+                    Toggle(isOn: $model.preferences.island.media.opensWhenIdle) {
+                        Text("Use it as a screen saver")
+                        Text("Opens by itself while music plays and nobody touches your Mac. Any key or movement closes it. It stays away during films, calls and full-screen apps.")
+                    }
+                    if options.opensWhenIdle {
+                        ValueSlider("After", value: Binding(
+                            get: { Double(model.settings.values.island.media.idleMinutes) }, set: { model.settings.values.island.media.idleMinutes = Int($0) }
+                        ), in: 1...30, step: 1) { "\(Int($0)) min" }
+                        Toggle(isOn: $model.preferences.island.media.keepsDisplayOn) {
+                            Text("Keep the display on meanwhile")
+                            Text("Your Mac then doesn\u{2019}t lock itself while the screen saver shows. Without this, the display goes dark when it always does.")
+                        }
                     }
                 }
             }

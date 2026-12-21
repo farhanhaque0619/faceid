@@ -159,10 +159,21 @@ enum IslandShots {
             pageModel?.timer = service
             pageModel?.isKeptAwake = true
             pageModel?.isMicrophoneMuted = true
-            view.show(.timer(timer))
+            for extras in [IslandExtras(isMuted: true), IslandExtras(timer: timer, isMuted: true)] {
+                view.show(.status(extras))
+                await nap(0.9)
+                images.append(shot())
+            }
+            view.show(.media(song, IslandExtras(isMuted: true)))
             await nap(0.9)
             images.append(shot())
-            view.show(.media(song, timer: timer))
+            view.show(.media(song, IslandExtras(timer: timer, isMuted: true)))
+            await nap(0.9)
+            images.append(shot())
+            view.show(.status(IslandExtras(timer: timer)))
+            await nap(0.9)
+            images.append(shot())
+            view.show(.media(song, IslandExtras(timer: timer)))
             await nap(0.9)
             images.append(shot())
             for isRunning in [false, true] {
@@ -172,7 +183,20 @@ enum IslandShots {
                 await nap(0.9)
                 images.append(shot())
             }
+            var focus = CountdownTimer(focus: FocusPlan(), at: Date().addingTimeInterval(-300))
+            settings.values.island.showsFocusTimer = true
+            for step in 0..<3 {
+                settings.values.timer = step == 0 ? nil : focus
+                if step == 1 { focus.next(at: Date().addingTimeInterval(-60)) }
+                view.show(.page(.overview))
+                view.show(.page(.timer))
+                await nap(0.9)
+                images.append(shot())
+            }
             settings.values.timer = nil
+            view.show(.status(IslandExtras(timer: focus)))
+            await nap(0.9)
+            images.append(shot())
         }
         try sheet(images, columns: 4, "close.png", anchor: notch, scale: 2, crop: CGSize(width: 410, height: 200))
         devices = [phone] + accessories
@@ -262,7 +286,33 @@ enum IslandShots {
 
     private static func nap(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
 
+    /// Pixels: how far the black shape is from the middle. Layers: the same, asked directly.
+    private static func offCenter(_ image: CGImage) -> CGFloat? {
+        guard let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return nil }
+        let scale = CGFloat(image.width) / IslandView.size.width, y = Int(20 * scale), xs = (0..<image.width).filter { bytes[y * image.bytesPerRow + $0 * 4 + 3] > 200 }
+        guard let first = xs.first, let last = xs.last else { return nil }
+        return (CGFloat(first + last) / 2 / scale - IslandView.size.width / 2).rounded()
+    }
+    private static func layerCenter(_ layer: CALayer) -> String {
+        var found: [String] = []
+        func visit(_ l: CALayer, _ depth: Int) {
+            let shown = l.presentation() ?? l
+            if abs(shown.position.x - l.position.x) > 1 || !(l.animationKeys() ?? []).filter({ $0.contains("position") || $0.contains("transform") }).isEmpty { found.append("\(type(of: l)) at \(Int(l.position.x)) shown \(Int(shown.position.x)) keys \(l.animationKeys() ?? [])") }
+            if depth < 5 { for one in l.sublayers ?? [] { visit(one, depth + 1) } }
+        }
+        visit(layer, 0)
+        return found.prefix(4).joined(separator: "; ")
+    }
     private static func shot() -> CGImage? {
+        let first = rawShot()
+        guard let first, first.width == Int(IslandView.size.width * 2), let off = offCenter(first), abs(off) > 3 else { return first }
+        let frame = window.frame, layers = view.layer.map(layerCenter) ?? ""
+        let again = rawShot(), then = again.flatMap(offCenter) ?? 0
+        // The window server sometimes hands back an older frame. The layers say whether it was one.
+        if !layers.isEmpty || abs(then) > 3 { print("Off center by \(Int(off)) points, then \(Int(then)), window at \(Int(frame.minX)): \(layers)") }
+        return again
+    }
+    private static func rawShot() -> CGImage? {
         CATransaction.flush()
         // Only this window, without its frame or shadow, at full resolution.
         guard let live = capture?(.null, 1 << 3, UInt32(window.windowNumber), 1 << 0 | 1 << 3)?.takeRetainedValue(),

@@ -62,7 +62,7 @@ enum Snapshots {
             let navigation = SettingsNavigation()
             navigation.section = section
             let view = SettingsView(model: model, navigation: navigation, openFaceLab: {}, onErased: {})
-            try await save(view, "settings-\(section.rawValue)-on", to: output, size: CGSize(width: 780, height: section == .levels ? 1500 : section == .battery ? 1150 : 1350))
+            try await save(view, "settings-\(section.rawValue)-on", to: output, size: CGSize(width: 780, height: section == .levels ? 1500 : section == .battery ? 1150 : section == .island ? 2150 : 1650))
         }
         model.settings.values.island.isOn = false
         await model.updates.check()

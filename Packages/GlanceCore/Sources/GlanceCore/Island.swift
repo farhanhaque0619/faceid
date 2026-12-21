@@ -18,7 +18,7 @@ public enum NotchPhase: Equatable, Sendable {
 /// Something that shows for a few seconds and goes away by itself.
 public struct IslandNotice: Sendable, Equatable {
     /// A newer notice of the same kind replaces an older one instead of waiting behind it.
-    public enum Kind: String, Sendable { case battery, lowPower, device, connection, timer, update }
+    public enum Kind: String, Sendable { case battery, lowPower, device, connection, timer, update, microphone, info }
     public enum Tint: Sendable {
         case plain, green, yellow, orange, red
         /// The one rule for every battery: green from 60%, yellow above 20%, red from there down.
@@ -63,6 +63,18 @@ public struct IslandNotice: Sendable, Equatable {
 /// something has media.
 public enum IslandPage: String, Codable, CaseIterable, Sendable { case overview, nowPlaying, controls, timer }
 
+/// What can join the music beside the closed notch.
+public struct IslandExtras: Sendable, Equatable {
+    public var timer: CountdownTimer?
+    /// A reminder that nobody can hear you.
+    public var isMuted: Bool
+    public init(timer: CountdownTimer? = nil, isMuted: Bool = false) {
+        self.timer = timer
+        self.isMuted = isMuted
+    }
+    public var isEmpty: Bool { timer == nil && !isMuted }
+}
+
 /// The one thing the notch shows right now.
 public enum IslandScene: Sendable, Equatable {
     /// No window at all.
@@ -72,10 +84,11 @@ public enum IslandScene: Sendable, Equatable {
     case level(LevelReading)
     case notice(IslandNotice)
     /// A new song's name, under the notch for a moment.
-    case peek(MediaGlance, timer: CountdownTimer? = nil)
+    case peek(MediaGlance, IslandExtras = IslandExtras())
     /// Cover and waveform on either side of the notch. A running timer takes the waveform's place.
-    case media(MediaGlance, timer: CountdownTimer? = nil)
-    case timer(CountdownTimer)
+    case media(MediaGlance, IslandExtras = IslandExtras())
+    /// No music, but something else worth a place beside the notch.
+    case status(IslandExtras)
     case page(IslandPage)
     /// Face unlock. Always wins.
     case scan(NotchPhase)
@@ -101,6 +114,11 @@ public struct IslandArbiter: Sendable {
     /// The countdown, if there is one. Once it has ended it stays until someone reacts.
     public var timer: CountdownTimer?
     public var showsTimerPage = true
+    /// The reminder is wanted and the microphone is off. `isMicrophoneInUse`: an app listens to it, as during a call.
+    public var showsMuted = false, isMicrophoneInUse = false
+    /// Opened with a key, so it shows over a full-screen app too.
+    public var isSummoned = false
+    private var extras: IslandExtras { IslandExtras(timer: timer, isMuted: showsMuted) }
     /// What the media sources have, if anything.
     public private(set) var media: MediaStatus?
     private var peek: (glance: MediaGlance, until: TimeInterval)?
@@ -128,11 +146,13 @@ public struct IslandArbiter: Sendable {
             return .notice(IslandNotice(kind: .timer, title: "Time\u{2019}s Up", detail: CountdownTimer.name(timer.length), symbol: "timer", tint: .orange))
         }
         if let current, current.until > now { return .notice(current.notice) }
-        if isTucked { return .hidden }
+        // A call in full screen is where being muted matters most.
+        if isTucked, !(showsMuted && isMicrophoneInUse), !(isSummoned && openPage != nil) { return .hidden }
         if let openPage { return .page(openPage) }
-        if let peek, peek.until > now { return .peek(peek.glance, timer: timer) }
-        if let media, media.showsBesideNotch, mediaUntil.map({ $0 > now }) ?? true { return .media(media.glance, timer: timer) }
-        return timer.map(IslandScene.timer) ?? .idle
+        if isTucked { return .status(IslandExtras(isMuted: true)) }
+        if let peek, peek.until > now { return .peek(peek.glance, extras) }
+        if let media, media.showsBesideNotch, mediaUntil.map({ $0 > now }) ?? true { return .media(media.glance, extras) }
+        return extras.isEmpty ? .idle : .status(extras)
     }
 
     public var nextChange: TimeInterval? { [level?.until, current?.until, peek?.until, mediaUntil].compactMap { $0 }.min() }
@@ -226,12 +246,15 @@ public struct IslandArbiter: Sendable {
 
     public mutating func open() {
         guard !isBlocked, scan == .hidden else { return }
-        openPage = timer?.isFinished == true ? .timer : media?.opensFirst == true ? .nowPlaying : timer != nil ? .timer : pages.contains(lastPage) ? lastPage : .overview
+        openPage = timer?.isFinished == true ? .timer : media?.opensFirst == true ? .nowPlaying : timer != nil ? .timer : showsMuted ? .controls : pages.contains(lastPage) ? lastPage : .overview
         // What was asked for comes before what happened to be showing.
         level = nil
     }
 
-    public mutating func close() { openPage = nil }
+    public mutating func close() {
+        openPage = nil
+        isSummoned = false
+    }
 
     /// Says whether there was a page to turn to. The row of pages has two ends.
     @discardableResult

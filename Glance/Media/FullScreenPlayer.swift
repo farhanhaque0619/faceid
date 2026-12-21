@@ -1,13 +1,16 @@
 import AppKit
 import GlanceCore
+import IOKit.pwr_mgt
 import SwiftUI
 
 /// The player over the whole display, while the Mac is unlocked. Opened by
-/// right-clicking the notch; Escape or a click on the cross closes it.
+/// right-clicking the notch, with a key, or as a screen saver; Escape or a click on the
+/// cross closes it, and the screen saver goes with any key or movement.
 ///
-/// It is a plain window above the menu bar and not a full-screen space, so it opens and
-/// closes at once. It closes by itself when the Mac locks, when nothing is playing any
-/// more, and, with one display, when you switch to another app.
+/// It is a panel above the menu bar and not a full-screen space, so it opens and closes
+/// at once. It takes the keyboard while the app you were in stays the active one. It
+/// closes by itself when the Mac locks, when nothing is playing any more, and, with one
+/// display, when you switch to another app.
 final class FullScreenPlayer {
     @Observable
     final class State {
@@ -15,6 +18,8 @@ final class FullScreenPlayer {
         /// The pointer has rested for a while: only the cover, the names and the light stay.
         var isIdle = false
         var isKeptAwake = false
+        /// Opened by itself, so the first sign of life closes it.
+        var isSaver = false
         @ObservationIgnored var onClose: (() -> Void)?
         @ObservationIgnored var onKeepAwake: ((Bool) -> Void)?
         @ObservationIgnored var showOutputs: (() -> Void)?
@@ -26,7 +31,9 @@ final class FullScreenPlayer {
     let state = State()
     private let media: MediaService
     private var window: PlayerWindow?
-    private var previous: NSRunningApplication?
+    private var assertion: IOPMAssertionID?
+    private var watching: Timer?
+    private var openedAt: TimeInterval = 0
     private var resting: Task<Void, Never>?
     private var tokens: [(NotificationCenter, any NSObjectProtocol)] = []
     private let level: NSWindow.Level, activates: Bool
@@ -42,11 +49,11 @@ final class FullScreenPlayer {
         state.onMove = { [weak self] in self?.moved() }
     }
 
-    func open(on screen: NSScreen? = NSScreen.main) {
+    func open(on screen: NSScreen? = NSScreen.main, asSaver: Bool = false, keepsDisplayOn: Bool = false) {
         guard window == nil, media.current != nil, let screen else { return }
-        let front = NSWorkspace.shared.frontmostApplication
-        previous = front?.processIdentifier == getpid() ? nil : front
-        let window = PlayerWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        let window = PlayerWindow(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.hidesOnDeactivate = false
+        window.becomesKeyOnlyIfNeeded = false
         window.level = level
         window.collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle]
         window.isReleasedWhenClosed = false
@@ -57,14 +64,15 @@ final class FullScreenPlayer {
         window.alphaValue = 0
         window.onKey = { [weak self] in self?.pressed($0) ?? false }
         self.window = window
-        state.isIdle = false
+        state.isIdle = asSaver
+        state.isSaver = asSaver
         state.isShown = false
+        openedAt = MonotonicClock.now()
         observe()
-        if activates {
-            NSApp.activate()
-            window.makeKeyAndOrderFront(nil)
-        } else { window.orderFrontRegardless() }
-        NSAnimationContext.runAnimationGroup { $0.duration = Springs.reduceMotion ? 0.15 : 0.35; window.animator().alphaValue = 1 }
+        window.orderFrontRegardless()
+        if activates { window.makeKey() }
+        if asSaver { watchForLife(keepsDisplayOn: keepsDisplayOn) }
+        NSAnimationContext.runAnimationGroup { $0.duration = Springs.reduceMotion ? 0.15 : asSaver ? 1.2 : 0.35; window.animator().alphaValue = 1 }
         DispatchQueue.main.async { self.state.isShown = true }
         moved()
         report()
@@ -78,28 +86,51 @@ final class FullScreenPlayer {
         tokens = []
         NSCursor.setHiddenUntilMouseMoves(false)
         state.isShown = false
-        let isInFront = window.isKeyWindow, previous = previous
-        self.previous = nil
+        state.isSaver = false
+        watching?.invalidate()
+        watching = nil
+        if let assertion { IOPMAssertionRelease(assertion) }
+        assertion = nil
         let finish: @MainActor @Sendable () -> Void = {
             window.orderOut(nil)
             // Not kept: the closed player costs nothing.
             window.contentView = nil
-            if isInFront { previous?.activate() }
         }
         report()
         guard animated else { return finish() }
         NSAnimationContext.runAnimationGroup { $0.duration = 0.25; window.animator().alphaValue = 0 } completionHandler: { MainActor.assumeIsolated { finish() } }
     }
 
+    /// Nobody was there. As soon as someone is, it goes, wherever the pointer or the keyboard is.
+    private func watchForLife(keepsDisplayOn: Bool) {
+        NSCursor.setHiddenUntilMouseMoves(true)
+        watching = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, MonotonicClock.now() - self.openedAt > 0.8, PlayerSaver.idleTime() < 0.6 else { return }
+                self.close()
+            }
+        }
+        var id = IOPMAssertionID(0)
+        if keepsDisplayOn, IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn), "Glance shows the full-screen player" as CFString, &id) == kIOReturnSuccess { assertion = id }
+    }
+
     private func observe() {
         func on(_ center: NotificationCenter, _ name: Notification.Name, _ action: @escaping @MainActor (FullScreenPlayer) -> Void) {
             tokens.append((center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { if let self { action(self) } } }))
         }
-        on(.default, NSApplication.didResignActiveNotification) { player in
+        on(.default, NSWindow.didResignKeyNotification) { player in
+            guard let window = player.window, !window.isKeyWindow, MonotonicClock.now() - player.openedAt > 0.5 else { return }
             // On a second display you may want to go on working beside it.
-            if NSScreen.screens.count < 2 { player.close() } else { player.window?.level = .normal }
+            if NSScreen.screens.count < 2 || player.state.isSaver { player.close() } else {
+                window.level = .normal
+                player.report()
+            }
         }
-        on(.default, NSApplication.didBecomeActiveNotification) { $0.window?.level = $0.level }
+        on(.default, NSWindow.didBecomeKeyNotification) { player in
+            guard let window = player.window, window.isKeyWindow, window.level != player.level else { return }
+            window.level = player.level
+            player.report()
+        }
         on(.default, NSApplication.didChangeScreenParametersNotification) { $0.fit() }
         on(NSWorkspace.shared.notificationCenter, NSWorkspace.activeSpaceDidChangeNotification) { $0.report() }
     }
@@ -114,9 +145,20 @@ final class FullScreenPlayer {
     private func report() { onChange?(window.flatMap { $0.isOnActiveSpace && $0.level != .normal ? $0.screen?.displayID : nil }) }
 
     /// Called by the media service with every change.
-    func update() { if window != nil, media.current == nil { close() } }
+    func update() {
+        guard window != nil else { return }
+        if media.current == nil { return close() }
+        guard state.isSaver, media.current?.isPlaying == false else { return }
+        // Not between two songs.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            if let self, state.isSaver, media.current?.isPlaying != true { close() }
+        }
+    }
 
     private func moved() {
+        // The window appearing under the pointer counts as a movement too; see `watchForLife`.
+        guard !state.isSaver else { return }
         if state.isIdle { state.isIdle = false }
         resting?.cancel()
         resting = Task { [weak self] in
@@ -128,6 +170,10 @@ final class FullScreenPlayer {
     }
 
     private func pressed(_ event: NSEvent) -> Bool {
+        if state.isSaver {
+            close()
+            return true
+        }
         switch event.keyCode {
         case 53: close()
         case 49: if !event.isARepeat { media.send(.toggle) }
@@ -139,11 +185,17 @@ final class FullScreenPlayer {
     }
 }
 
-private final class PlayerWindow: NSWindow {
+private final class PlayerWindow: NSPanel {
     var onKey: ((NSEvent) -> Bool)?
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+    /// Command-Q and Command-W mean the player here, and not Glance.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.modifierFlags.contains(.command), ["q", "w"].contains(event.charactersIgnoringModifiers) else { return super.performKeyEquivalent(with: event) }
+        performClose(nil)
+        return true
+    }
     override func keyDown(with event: NSEvent) { if onKey?(event) != true { super.keyDown(with: event) } }
     /// Escape and Command-period arrive here when something in the window has the keyboard.
     override func cancelOperation(_ sender: Any?) { performClose(sender) }

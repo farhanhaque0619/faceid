@@ -18,10 +18,11 @@ final class WingsContent {
     /// Over the cover while the song is paused.
     private let shade = CALayer()
     private let ring = RingLayer(width: 3), count = CATextLayer()
-    private let model = CALayer()
+    private let model = CALayer(), microphone = CALayer()
     private var counting: CountdownTimer?
     private var ticker: Timer?
     private let scale: CGFloat
+    private static let microphoneSpace: CGFloat = 18
     private static let barSize = CGSize(width: 76, height: 5)
     private static let font = NSFont.systemFont(ofSize: 13, weight: .semibold)
     private static let digits = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
@@ -58,7 +59,7 @@ final class WingsContent {
         case .level(let reading): "level.\(reading.kind.rawValue)"
         case .notice(let notice): "notice.\(notice.kind.rawValue)"
         // The same parts with one line more or less, so they turn into each other.
-        case .media, .peek, .timer: "media"
+        case .media, .peek, .status: "media"
         default: ""
         }
     }
@@ -212,19 +213,21 @@ final class WingsContent {
 
     // MARK: Media
 
-    /// The cover or the timer's ring on the left; the waveform or the time left on the right.
-    func show(_ glance: MediaGlance?, timer: CountdownTimer?, cover picture: MediaCover?, peeks: Bool, white: Bool, anchor: IslandAnchor, isFirst: Bool) {
+    /// The cover or the timer's ring on the left, with a red microphone while it is muted; the
+    /// waveform or the time left on the right.
+    func show(_ glance: MediaGlance?, extras: IslandExtras, cover picture: MediaCover?, peeks: Bool, white: Bool, anchor: IslandAnchor, isFirst: Bool) {
         kind = "media"
         if isFirst {
             Springs.set {
                 for part in [icon, label, value, track, fill] { part.isHidden = true }
-                for part in [cover, ring.layer, wave.layer, count, name.layer] { layer.addSublayer(part) }
+                for part in [cover, ring.layer, microphone, wave.layer, count, name.layer] { layer.addSublayer(part) }
             }
         }
+        let timer = extras.timer, isAlone = glance == nil && timer == nil
         let metrics = WingMetrics(anchor: anchor), left = timer.map { CountdownTimer.text($0.left(at: Date())) }
         // Wide enough for the longest time it will show, so it doesn't change every second.
         let room = left.map { Self.width(of: String($0.map { $0 == ":" ? ":" : "0" }), Self.digits) } ?? 0
-        let wing = max(metrics.wing, metrics.gap + room + metrics.gap + 3), resting = anchor.hasNotch ? anchor.size.width + 2 * wing : 2 * wing + 48
+        let wing = max(metrics.wing + (extras.isMuted && !isAlone ? Self.microphoneSpace : 0), metrics.gap + room + metrics.gap + 3), resting = anchor.hasNotch ? anchor.size.width + 2 * wing : 2 * wing + 48
         let textWidth = min(glance.map { name.width(of: $0.line) } ?? 0, 340)
         width = peeks ? max(resting, (textWidth + 48).rounded()) : resting
         let middle = metrics.height / 2, center = width / 2 - metrics.gap - metrics.side / 2, end = width / 2 - metrics.gap - 1
@@ -233,10 +236,14 @@ final class WingsContent {
             cover.cornerRadius = metrics.radius
             shade.frame = cover.bounds
             ring.resize(to: CGSize(width: metrics.side - 3, height: metrics.side - 3))
+            let picture = Symbols.image("mic.slash.fill", size: isAlone ? 14 : 12, color: .systemRed, variable: nil, scale: scale)
+            microphone.contents = picture?.picture
+            microphone.contentsScale = scale
+            microphone.bounds = CGRect(origin: .zero, size: picture?.size ?? .zero)
         }
         let places: [(CALayer, CGPoint)] = [
             (cover, CGPoint(x: -center, y: middle)), (ring.layer, CGPoint(x: -center, y: middle)), (wave.layer, CGPoint(x: center, y: middle)),
-            (count, CGPoint(x: end - room / 2, y: middle)),
+            (count, CGPoint(x: end - room / 2, y: middle)), (microphone, CGPoint(x: isAlone ? -center : -center + metrics.side / 2 + Self.microphoneSpace / 2 + 1, y: middle)),
         ]
         for (part, place) in places {
             if isFirst { Springs.set { part.position = place } } else { Springs.move(part, positionTo: place, peeks ? .open : .close) }
@@ -249,7 +256,7 @@ final class WingsContent {
         wave.setColor(white ? .white : picture?.color ?? .white)
         wave.setPlaying(glance?.isPlaying ?? false)
         let isCounting = timer != nil
-        for (part, opacity) in [(cover, glance == nil ? 0 : 1), (ring.layer, glance == nil ? 1 : 0), (wave.layer, isCounting ? 0 : 1), (count, isCounting ? 1 : 0)] as [(CALayer, CGFloat)] {
+        for (part, opacity) in [(cover, glance == nil ? 0 : 1), (ring.layer, glance == nil && isCounting ? 1 : 0), (wave.layer, isCounting || glance == nil ? 0 : 1), (count, isCounting ? 1 : 0), (microphone, extras.isMuted ? 1 : 0)] as [(CALayer, CGFloat)] {
             if isFirst { Springs.set { part.opacity = Float(opacity) } } else { Springs.move(part, "opacity", to: opacity, .content) }
         }
         let rests = glance?.isPlaying == false
@@ -283,7 +290,7 @@ final class WingsContent {
         let text = CountdownTimer.text(timer.left(at: Date()))
         Springs.set {
             count.string = text
-            count.foregroundColor = NSColor.systemOrange.withAlphaComponent(timer.end == nil ? 0.55 : 1).cgColor
+            count.foregroundColor = (timer.isBreak ? NSColor.systemGreen : .systemOrange).withAlphaComponent(timer.end == nil ? 0.55 : 1).cgColor
             count.bounds = CGRect(x: 0, y: 0, width: Self.width(of: text, Self.digits) + 2, height: ceil(Self.digits.ascender - Self.digits.descender))
         }
     }

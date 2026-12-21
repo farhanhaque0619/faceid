@@ -23,6 +23,9 @@ final class TimerService {
     }
 
     func start(minutes: Int) { set(CountdownTimer(minutes: minutes, at: Date())) }
+    func startFocus() { set(CountdownTimer(focus: settings.values.island.focusPlan, at: Date())) }
+    /// To the break, or back to work.
+    func skip() { change { $0.next(at: Date()) } }
     func toggle() { change { $0.toggle(at: Date()) } }
     func add(minutes: Int) { change { $0.add(minutes: minutes, at: Date()) } }
     func cancel() { set(nil) }
@@ -31,6 +34,16 @@ final class TimerService {
     func acknowledge(isDismissed: Bool) {
         guard current?.isFinished == true else { return }
         if isDismissed { cancel() } else { hush() }
+    }
+
+    var plan: FocusPlan {
+        get { settings.values.island.focusPlan }
+        set { settings.values.island.focusPlan = newValue }
+    }
+    /// Which half of the page was used last.
+    var showsFocus: Bool {
+        get { settings.values.island.showsFocusTimer }
+        set { settings.values.island.showsFocusTimer = newValue }
     }
 
     private func change(_ action: (inout CountdownTimer) -> Void) {
@@ -63,9 +76,32 @@ final class TimerService {
         alarm = new
     }
 
+    /// Work and breaks follow each other, so a short sound is enough.
+    private func announce(_ timer: CountdownTimer) {
+        notch.post(IslandNotice(
+            kind: .timer, title: timer.focus?.part == .longRest ? "Long Break" : timer.isBreak ? "Break" : "Focus", detail: CountdownTimer.name(timer.length),
+            symbol: timer.isBreak ? "cup.and.saucer.fill" : "timer", tint: timer.isBreak ? .green : .orange
+        ), for: 6)
+        ringing = Task {
+            for _ in 0..<2 {
+                NSSound(named: "Glass")?.play()
+                try? await Task.sleep(for: .seconds(0.9))
+                if Task.isCancelled { return }
+            }
+        }
+    }
+
     private func finish() {
         guard var timer = current else { return }
-        guard timer.advance(to: Date()) else { return update() }
+        let now = Date(), end = timer.end ?? now
+        guard timer.advance(to: now) else { return update() }
+        if timer.focus != nil {
+            // The Mac slept through it: nobody is working or resting any more.
+            guard now.timeIntervalSince(end) < CountdownTimer.grace else { return cancel() }
+            timer.next(at: now)
+            set(timer)
+            return announce(timer)
+        }
         settings.values.timer = timer
         update()
         ringing = Task { [weak self] in

@@ -45,16 +45,18 @@ private enum Audio {
 
     /// Calls back on the main queue until `stop` is called.
     final class Listener {
+        private let object: AudioObjectID
         private var address: AudioObjectPropertyAddress
         private let block: AudioObjectPropertyListenerBlock
 
-        init(_ selector: AudioObjectPropertySelector, _ action: @escaping @MainActor () -> Void) {
-            address = Audio.address(selector)
+        init(_ selector: AudioObjectPropertySelector, of object: AudioObjectID = Audio.system, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal, _ action: @escaping @MainActor () -> Void) {
+            self.object = object
+            address = Audio.address(selector, scope)
             block = { _, _ in MainActor.assumeIsolated { action() } }
-            AudioObjectAddPropertyListenerBlock(Audio.system, &address, .main, block)
+            AudioObjectAddPropertyListenerBlock(object, &address, .main, block)
         }
 
-        func stop() { AudioObjectRemovePropertyListenerBlock(Audio.system, &address, .main, block) }
+        func stop() { AudioObjectRemovePropertyListenerBlock(object, &address, .main, block) }
     }
 }
 
@@ -175,8 +177,10 @@ final class SoundControl: LevelControl {
 /// microphone. It is a convenience for calls, not a guard against software. Changing
 /// it needs no permission, and Glance never listens.
 final class Microphone {
+    /// Muted, unmuted, another one chosen, or an app began or stopped listening.
     var onChange: (() -> Void)?
-    private var listener: Audio.Listener?
+    private var choice: Audio.Listener?
+    private var watching: [Audio.Listener] = []
     /// What Glance has muted, to undo exactly that.
     private var muted: Set<AudioObjectID> = []
     private static let mute = Audio.address(kAudioDevicePropertyMute, kAudioObjectPropertyScopeInput)
@@ -193,23 +197,47 @@ final class Microphone {
         return Audio.get(device, Self.mute, UInt32(0)) == 1
     }
 
+    /// Some app listens to it now.
+    var isInUse: Bool { device.map { Audio.get($0, Audio.address(kAudioDevicePropertyDeviceIsRunningSomewhere), UInt32(0)) == 1 } ?? false }
+
+    func start() {
+        guard choice == nil else { return }
+        choice = Audio.Listener(kAudioHardwarePropertyDefaultInputDevice) { [weak self] in self?.followDevice() }
+        watch()
+    }
+
+    func stop() {
+        choice?.stop()
+        choice = nil
+        for listener in watching { listener.stop() }
+        watching = []
+    }
+
+    private func watch() {
+        for listener in watching { listener.stop() }
+        watching = []
+        guard let device else { return }
+        watching = [
+            Audio.Listener(kAudioDevicePropertyMute, of: device, kAudioObjectPropertyScopeInput) { [weak self] in self?.onChange?() },
+            Audio.Listener(kAudioDevicePropertyDeviceIsRunningSomewhere, of: device) { [weak self] in self?.onChange?() },
+        ]
+    }
+
     func setMuted(_ on: Bool) {
         guard let device else { return }
         if on {
             if Audio.put(device, Self.mute, UInt32(1)) { muted.insert(device) }
-            // Another microphone chosen while muted is muted as well.
-            listener = listener ?? Audio.Listener(kAudioHardwarePropertyDefaultInputDevice) { [weak self] in self?.followDevice() }
         } else {
             for id in muted.union([device]) { Audio.put(id, Self.mute, UInt32(0)) }
             muted = []
-            listener?.stop()
-            listener = nil
         }
         onChange?()
     }
 
+    /// Another microphone chosen while muted is muted as well.
     private func followDevice() {
         if !muted.isEmpty, let device, Audio.put(device, Self.mute, UInt32(1)) { muted.insert(device) }
+        watch()
         onChange?()
     }
 

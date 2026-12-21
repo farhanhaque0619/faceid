@@ -1,6 +1,6 @@
 # Alcove and Glance, side by side
 
-State of Glance 1.5.0, against Alcove 1.7.11. Decide from the last column
+State of Glance 1.5.2, against Alcove 1.7.11. Decide from the last column
 whether you can do without Alcove yet. **For now, keep it if you use its calendar
 or Focus features, or its other lock screen widgets.**
 
@@ -92,5 +92,5 @@ see the Dynamic Island part of [QA-CHECKLIST.md](QA-CHECKLIST.md).
 ## Only in Glance
 
 Face unlock in the same notch, with priority over everything else. Sliders for volume,
-brightness and keyboard light. Switches to keep the Mac awake and to mute the microphone. A
-timer. A full-screen player. An iPhone's battery. A default media source. The code is open.
+brightness and keyboard light. Switches to keep the Mac awake and to mute the microphone, with a reminder while it is
+muted. A timer with focus sessions. Keyboard shortcuts. A full-screen player that can be a screen saver. An iPhone's battery. A default media source. The code is open.

@@ -169,6 +169,24 @@ final class NotchController {
 
     var isOpen: Bool { arbiter.openPage != nil }
 
+    func update(isMuted: Bool, isInUse: Bool) {
+        (arbiter.showsMuted, arbiter.isMicrophoneInUse) = (isMuted && settings.values.island.showsMutedMicrophone, isInUse)
+        render()
+    }
+
+    /// A key opens it without the pointer, so it closes by itself if the pointer doesn't come.
+    private static let summonedTime: Duration = .seconds(8)
+    func toggle() {
+        if isOpen { return close() }
+        let island = islandDisplays(), pointer = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }?.displayID
+        guard let display = pointer.flatMap({ island.contains($0) ? $0 : nil }) ?? NSScreen.screens.compactMap(\.displayID).first(where: island.contains) else { return }
+        arbiter.isSummoned = true
+        open(on: display)
+        guard isOpen else { return arbiter.isSummoned = false }
+        dwell?.cancel()
+        dwell = after(Self.summonedTime) { if $0.surfaces[display]?.view.isPointerInside != true { $0.close() } }
+    }
+
     private func open(on display: CGDirectDisplayID) {
         guard arbiter.openPage == nil else { return }
         pages.onOpen?()
@@ -190,6 +208,7 @@ final class NotchController {
 
     private var wasOpen = false
     private func render() {
+        Wakeups.note("notch")
         let now = MonotonicClock.now()
         arbiter.advance(to: now)
         if wasOpen, arbiter.openPage == nil { pages.onClose?() }
@@ -210,6 +229,8 @@ final class NotchController {
         guard island.contains(id) else { return .hidden }
         let isTucked = id == coveredDisplay || (settings.values.island.hidesInFullScreen && surfaces[id]?.isTucked == true)
         let scene = arbiter.scene(at: now, isTucked: isTucked), resting = isTucked ? IslandScene.hidden : .idle
+        // Under the full-screen player there is nothing to be reminded of.
+        if id == coveredDisplay, case .status = scene { return .hidden }
         switch scene {
         case .page where id != openDisplay: return resting
         // With several islands, only the display that changed says so.
@@ -268,6 +289,7 @@ final class NotchController {
     }
 
     private func spacesChanged() {
+        Wakeups.note("desktops or screens")
         let busy = FullScreen.displays()
         for (id, surface) in surfaces { surface.isTucked = busy.contains(id) }
         render()

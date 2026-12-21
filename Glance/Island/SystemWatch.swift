@@ -3,6 +3,14 @@ import GlanceCore
 import IOKit.ps
 import os
 
+/// What woke Glance up, counted so that checks can say where its time goes. An addition
+/// per event, nothing more.
+enum Wakeups {
+    private(set) static var counts: [String: Int] = [:]
+    static func note(_ cause: String) { counts[cause, default: 0] += 1 }
+    static func reset() { counts = [:] }
+}
+
 /// Battery, charger and Low Power Mode, from notifications.
 final class PowerMonitor {
     var onChange: ((BatteryWatch.State) -> Void)?
@@ -104,6 +112,7 @@ final class NotchRivals {
     }
 
     private func find() {
+        Wakeups.note("apps opened or quit")
         let found = NSWorkspace.shared.runningApplications.first { !$0.isTerminated && $0.processIdentifier != getpid() && known.contains($0.bundleIdentifier ?? "") }
         guard found != running else { return }
         running = found

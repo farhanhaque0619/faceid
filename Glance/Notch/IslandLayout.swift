@@ -129,7 +129,7 @@ struct IslandLayout: Equatable {
             return notch
                 ? plain(CGSize(width: content, height: closed.height), radius: 14, flare: 6, top: 0)
                 : plain(CGSize(width: content, height: 36), radius: 18, flare: 0, top: pillGap)
-        case .media, .timer:
+        case .media, .status:
             return notch
                 ? plain(CGSize(width: content, height: closed.height), radius: wingRadius, flare: 6, top: 0)
                 : plain(CGSize(width: content, height: 32), radius: 16, flare: 0, top: pillGap)

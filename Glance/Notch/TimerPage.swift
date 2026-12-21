@@ -9,17 +9,45 @@ struct TimerPage: View {
 
     var body: some View {
         Group {
-            if let timer = service.current { running(timer) } else { setting }
+            if let timer = service.current { running(timer) } else if service.showsFocus { planning } else { setting }
         }
         .frame(maxWidth: .infinity)
         .padding(.top, max(metrics.inset, 34) + 6)
         .overlay(alignment: .topLeading) {
             if let timer = service.current, !timer.isFinished {
                 TimerRing(timer: timer, width: 5).frame(width: metrics.square, height: metrics.square).padding([.top, .leading], PageMetrics.edge)
-            } else {
-                Label("Timer", systemImage: "timer").font(.system(size: 13, weight: .semibold)).foregroundStyle(.orange)
-                    .fixedSize().frame(height: 38).padding(.leading, 20)
+            } else if service.current == nil { tab("Timer", "timer", isFocus: false).padding(.leading, 20) }
+        }
+        .overlay(alignment: .topTrailing) { if service.current == nil { tab("Focus", "target", isFocus: true).padding(.trailing, 20) } }
+    }
+
+    /// The two corners beside the camera choose between the two kinds.
+    private func tab(_ title: String, _ symbol: String, isFocus: Bool) -> some View {
+        let isOn = service.showsFocus == isFocus
+        return Button { service.showsFocus = isFocus } label: {
+            HStack(spacing: 4) {
+                Image(systemName: symbol)
+                Text(title)
             }
+            .font(.system(size: 13, weight: .semibold)).foregroundStyle(isOn ? AnyShapeStyle(.orange) : AnyShapeStyle(.white.opacity(0.45)))
+            .fixedSize().frame(height: 38).contentShape(Rectangle())
+        }
+        .buttonStyle(PressedStyle())
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    // MARK: Focus
+
+    private var planning: some View {
+        VStack(spacing: 13) {
+            HStack(spacing: 0) {
+                Amount(title: "Focus", unit: "min", value: service.plan.work, range: FocusPlan.workRange) { service.plan.work = $0 }
+                Amount(title: "Break", unit: "min", value: service.plan.rest, range: FocusPlan.restRange) { service.plan.rest = $0 }
+                Amount(title: "Long break", unit: "min", value: service.plan.longRest, range: FocusPlan.restRange) { service.plan.longRest = $0 }
+                Amount(title: "Rounds", unit: "rounds", value: service.plan.rounds, range: FocusPlan.roundsRange) { service.plan.rounds = $0 }
+            }
+            .padding(.horizontal, 14)
+            Pill(title: "Start Focus", tint: .orange) { service.startFocus() }
         }
     }
 
@@ -64,7 +92,10 @@ struct TimerPage: View {
                         .foregroundStyle(timer.isFinished ? .orange : .white.opacity(timer.end == nil ? 0.5 : 1))
                 }
                 Group {
-                    if let end = timer.end { Text("until \(end, format: .dateTime.hour(.defaultDigits(amPM: .omitted)).minute())") } else { Text(timer.isFinished ? CountdownTimer.name(timer.length) : "Paused") }
+                    let part = timer.focus.map { $0.part == .work ? "Focus \($0.round) of \($0.plan.rounds)" : $0.part == .rest ? "Break" : "Long break" }
+                    if let end = timer.end { Text("\(part.map { $0 + ", " } ?? "")until \(end, format: .dateTime.hour(.defaultDigits(amPM: .omitted)).minute())") } else {
+                        Text(timer.isFinished ? CountdownTimer.name(timer.length) : [part, "paused"].compactMap { $0 }.joined(separator: ", ").capitalizedFirst)
+                    }
                 }
                 .font(.system(size: 11.5, weight: .medium)).foregroundStyle(.white.opacity(0.55))
             }
@@ -73,6 +104,10 @@ struct TimerPage: View {
                 if timer.isFinished {
                     Pill(title: "Again") { service.start(minutes: Int((timer.length / 60).rounded())) }
                     Pill(title: "Done", tint: .orange) { service.cancel() }
+                } else if timer.focus != nil {
+                    Pill(title: "Stop") { service.cancel() }
+                    Pill(title: timer.isBreak ? "Back to Work" : "Take a Break") { service.skip() }
+                    Pill(title: timer.end == nil ? "Resume" : "Pause", tint: timer.isBreak ? .green : .orange) { service.toggle() }
                 } else {
                     Pill(title: "Cancel") { service.cancel() }
                     Pill(title: "+1 min") { service.add(minutes: 1) }
@@ -153,6 +188,7 @@ final class RingLayer {
 
     func show(_ timer: CountdownTimer) {
         guard timer != shown else { return }
+        Springs.set { fill.strokeColor = (timer.isBreak ? NSColor.systemGreen : .systemOrange).cgColor }
         shown = timer
         let now = Date(), fraction = timer.fraction(at: now)
         fill.removeAnimation(forKey: "count")
@@ -164,6 +200,46 @@ final class RingLayer {
         count.duration = timer.left(at: now)
         count.preferredFrameRateRange = CAFrameRateRange(minimum: 1, maximum: 30, preferred: 10)
         fill.add(count, forKey: "count")
+    }
+}
+
+extension String { fileprivate var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() } }
+
+/// One number of the plan, with a button on either side.
+private struct Amount: View {
+    let title: String, unit: String, value: Int
+    let range: ClosedRange<Int>
+    let change: (Int) -> Void
+
+    /// Single minutes below ten, then five at a time. Rounds one by one.
+    private func step(_ direction: Int) {
+        let size = unit == "rounds" || value < 10 || (value == 10 && direction < 0) ? 1 : 5
+        change(min(max(value + direction * size, range.lowerBound), range.upperBound))
+    }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 3) {
+                button("minus", "Less", -1, isOn: value > range.lowerBound)
+                Text("\(value)").font(.system(size: 21, weight: .semibold, design: .rounded)).monospacedDigit().contentTransition(.numericText(value: Double(value)))
+                    .frame(minWidth: 33).lineLimit(1).fixedSize().animation(.snappy(duration: 0.2), value: value)
+                button("plus", "More", 1, isOn: value < range.upperBound)
+            }
+            Text(title).font(.system(size: 10.5, weight: .medium)).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue("\(value) \(unit)")
+        .accessibilityAdjustableAction { step($0 == .increment ? 1 : -1) }
+    }
+
+    private func button(_ symbol: String, _ title: String, _ direction: Int, isOn: Bool) -> some View {
+        Button { step(direction) } label: {
+            Image(systemName: symbol).font(.system(size: 9, weight: .bold)).frame(width: 19, height: 19).background(.white.opacity(isOn ? 0.16 : 0.06), in: .circle)
+                .foregroundStyle(.white.opacity(isOn ? 1 : 0.3)).padding(3).contentShape(.circle)
+        }
+        .buttonStyle(PressedStyle()).disabled(!isOn).padding(-3)
     }
 }
 

@@ -46,12 +46,15 @@ for macOS 15 or later. [How to open it the first time](#install).
   keyboard light and battery in place of the macOS displays, and opens by hover or swipe
   to a page with the date, the time and the batteries of your Mac, AirPods, Magic
   accessories and iPhone, to one with sliders and switches to keep the Mac awake and mute
-  the microphone, and to a timer. AirPods show up in 3D when they connect.
+  the microphone, and to a timer that can also run focus sessions with breaks. A red
+  microphone beside the notch reminds you that you are muted. AirPods show up in 3D
+  when they connect. Control-Option-Command with N, F or M opens the notch, the
+  full-screen player or mutes the microphone, and you can choose others.
 - **Now Playing** in the same notch: the cover and a waveform while something plays, and a
   player as the middle page. It follows whatever starts playing in any app, and
   goes back to a default source you choose. Two fingers sideways change the song, three
-  change the page. Right-click the notch for a full-screen player. The music can also show
-  on the lock screen. What is still missing: see [docs/ALCOVE-CHECKLIST.md](docs/ALCOVE-CHECKLIST.md).
+  change the page. Right-click the notch for a full-screen player, which can also come up by
+  itself as a screen saver. The music can also show on the lock screen. What is still missing: see [docs/ALCOVE-CHECKLIST.md](docs/ALCOVE-CHECKLIST.md).
 - Updates itself when you press a button, or automatically if you turn that on, and
   installs only what is signed.
 - Works with the lid closed and an external camera, on Macs with and without a
@@ -330,6 +333,19 @@ trust the Mac. For low battery warnings it also looks every 15 minutes.
 keyboard, is no larger than its card, stays away from the password field, and offers play, skip
 and the position. The thread that removes a hanging notch removes it too. Anyone at
 the Mac can see the song and use the buttons, and there is a switch for that in Settings.
+
+**Keyboard shortcuts** use the system's hot key registration, so Glance sees those three
+combinations and no other key, without a permission. Only combinations with Control,
+Command and Option or Shift are allowed, none that macOS has on its list, and none with
+Control and Option while VoiceOver runs.
+
+**The screen saver** asks macOS how long ago the last key or movement was, not what it was,
+and checks once at the time it would be due. It doesn't open while another app keeps the
+display on, as video players and calls do, or while a full-screen app is in front.
+
+**The muted microphone** is a setting of the device, read and changed through CoreAudio
+without a permission. Glance never listens to it. It sees whether an app is using the
+microphone, to show the reminder over a full-screen call.
 
 **The 3D headphones** are formulas in `DeviceModel.swift`. They are drawn into 72 small
 pictures when headphones connect, in about 0.1 s, and played like a flip book.

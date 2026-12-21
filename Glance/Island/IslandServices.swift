@@ -15,6 +15,8 @@ final class IslandServices {
     @ObservationIgnored private let lockScreen: LockScreenPlayer
     @ObservationIgnored private let awake = KeepAwake()
     @ObservationIgnored private let microphone = Microphone()
+    @ObservationIgnored let hotkeys = Hotkeys()
+    @ObservationIgnored private var saver: PlayerSaver?
     @ObservationIgnored private let alerts = DeviceBatteries()
     @ObservationIgnored private var watch = DeviceWatch()
     @ObservationIgnored private var check: Timer?
@@ -73,11 +75,17 @@ final class IslandServices {
         notch.onAcknowledge = { [weak self] in self?.timer.acknowledge(isDismissed: $0) }
         notch.pages.timer = timer
         connectSwitches()
+        saver = PlayerSaver(media: media, player: fullScreen, settings: settings) { [weak notch] in notch?.isOpen ?? false }
+        hotkeys.onPress = { [weak self] in self?.pressed($0) }
         media.onPublish = { [weak self] in
             self?.fullScreen.update()
+            self?.saver?.update()
             self?.lockScreen.update()
         }
-        fullScreen.onChange = { [weak notch] in notch?.coveredDisplay = $0 }
+        fullScreen.onChange = { [weak self, weak notch] in
+            notch?.coveredDisplay = $0
+            self?.saver?.update()
+        }
         fullScreen.state.showOutputs = { [weak self] in self?.showOutputs() }
         notch.onSkip = { [weak self] in self?.media.skip(forward: $0) }
         token = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
@@ -97,8 +105,33 @@ final class IslandServices {
             pages.isKeptAwake = awake.isOn
             fullScreen.state.isKeptAwake = awake.isOn
         }
-        microphone.onChange = { [weak self] in pages.isMicrophoneMuted = self?.microphone.isMuted }
+        microphone.onChange = { [weak self] in self?.microphoneChanged() }
     }
+
+    private func microphoneChanged() {
+        Wakeups.note("microphone")
+        let isMuted = microphone.isMuted
+        if notch.pages.isMicrophoneMuted != isMuted { notch.pages.isMicrophoneMuted = isMuted }
+        notch.update(isMuted: isRunning && isMuted == true, isInUse: microphone.isInUse)
+    }
+
+    /// One of the key combinations.
+    private func pressed(_ action: ShortcutAction) {
+        guard isRunning, !isLocked else { return }
+        switch action {
+        case .openNotch: notch.toggle()
+        case .fullScreen:
+            if fullScreen.isOpen { return fullScreen.close() }
+            guard media.current != nil else { return notch.post(IslandNotice(kind: .info, title: "Nothing Playing", symbol: "music.note"), for: 1.8) }
+            fullScreen.open(on: pointerScreen)
+        case .muteMicrophone:
+            guard let isMuted = microphone.isMuted else { return notch.post(IslandNotice(kind: .microphone, title: "No Microphone to Mute", symbol: "mic.slash"), for: 2) }
+            microphone.setMuted(!isMuted)
+            notch.post(IslandNotice(kind: .microphone, title: "Microphone", detail: isMuted ? "On" : "Off", symbol: isMuted ? "mic.fill" : "mic.slash.fill", tint: isMuted ? .green : .red), for: 1.8)
+        }
+    }
+
+    private var pointerScreen: NSScreen? { NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main }
 
     /// Call at launch and when a setting changes.
     func update() {
@@ -110,6 +143,7 @@ final class IslandServices {
             battery = BatteryWatch()
             power.start()
             tap.start()
+            microphone.start()
             connections = ConnectionWatch()
             accessories = DeviceBatteries.Listener { [weak self] in self?.lookForConnections() }
             lookForConnections()
@@ -124,6 +158,7 @@ final class IslandServices {
             accessories?.stop()
             accessories = nil
             microphone.restore()
+            microphone.stop()
             check?.invalidate()
             check = nil
             alerts.stop()
@@ -136,6 +171,9 @@ final class IslandServices {
         alerts.follow(wanted && options.showsPhones && options.warnsForDevices)
         media.update(wanted: wanted)
         lockScreen.update()
+        saver?.update(isRunning: wanted, isLocked: isLocked)
+        hotkeys.update(self.options.shortcuts, isWanted: wanted && !isLocked)
+        microphoneChanged()
         updateKeys()
         updateStatus()
     }
@@ -147,6 +185,8 @@ final class IslandServices {
         awake.setLocked(locked)
         if locked { fullScreen.close(animated: false) } else if isRunning { checkDevices() }
         lockScreen.setLocked(locked && isRunning)
+        saver?.update(isLocked: locked)
+        hotkeys.update(options.shortcuts, isWanted: isRunning && !locked)
     }
 
     /// Something that a restart of Glance would interrupt.
@@ -209,15 +249,17 @@ final class IslandServices {
         var items: [NSMenuItem] = []
         if media.current != nil {
             items.append(NSMenuItem.running("Full Screen Player", symbol: "arrow.up.left.and.arrow.down.right") { [weak self] in
-                self?.fullScreen.open(on: NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main)
+                if let self { fullScreen.open(on: pointerScreen) }
             })
         }
-        if timer.current != nil {
-            items.append(NSMenuItem.running("Cancel Timer", symbol: "timer") { [weak self] in self?.timer.cancel() })
+        if let current = timer.current {
+            items.append(NSMenuItem.running(current.focus == nil ? "Cancel Timer" : "Stop Focus", symbol: "timer") { [weak self] in self?.timer.cancel() })
         } else {
             let start = NSMenuItem(title: "Start Timer", action: nil, keyEquivalent: ""), choices = NSMenu()
             start.image = NSImage(systemSymbolName: "timer", accessibilityDescription: nil)
             for minutes in CountdownTimer.presets { choices.addItem(NSMenuItem.running(CountdownTimer.name(Double(minutes) * 60)) { [weak self] in self?.timer.start(minutes: minutes) }) }
+            choices.addItem(.separator())
+            choices.addItem(NSMenuItem.running("Focus, \(timer.plan.work) and \(timer.plan.rest) min") { [weak self] in self?.timer.startFocus() })
             start.submenu = choices
             items.append(start)
         }
@@ -247,6 +289,7 @@ final class IslandServices {
     /// Something changed that may mean that headphones are in use now: the list of sound
     /// outputs, the chosen one, or whether an accessory charges.
     private func lookForConnections() {
+        Wakeups.note("headphones")
         guard isRunning, let name = connections.update(headphones(), at: MonotonicClock.now()), options.battery.announcesConnections else { return }
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(ConnectionWatch.patience))

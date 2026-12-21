@@ -42,7 +42,7 @@ public struct MediaKeyPress: Sendable, Equatable {
     }
 }
 
-public struct KeyModifiers: OptionSet, Sendable {
+public struct KeyModifiers: OptionSet, Sendable, Codable, Hashable {
     public let rawValue: Int
     public init(rawValue: Int) { self.rawValue = rawValue }
     public static let shift = KeyModifiers(rawValue: 1), option = KeyModifiers(rawValue: 2)
