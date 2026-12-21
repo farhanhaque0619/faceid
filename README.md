@@ -60,9 +60,6 @@ The code lives here. The downloads are in a public repository of their own,
 [glance-releases](https://github.com/farhanhaque0619/glance-releases), so that anyone
 with the link can get the app.
 
-**The download is still version 1.1.0, which is face unlock without the Dynamic Island.** For
-the version described here, [build it yourself](#build-and-run).
-
 1. Open `Glance.dmg` and drag Glance to Applications.
 2. Open Glance. macOS says it can't check the app, because Glance isn't notarized by
    Apple (that takes a paid developer account). Choose *Done*.
