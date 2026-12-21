@@ -113,7 +113,7 @@ Quit Alcove first, then turn on *Settings > Notch > Dynamic Island*.
 - [ ] Right-click the notch, closed and open: *Full Screen Player* opens it. Escape, the cross and locking close it. Space and the arrow keys work. Without a move of the pointer, only the cover and the names stay.
 - [ ] Pause and play: the cover steps back and comes forward, in the notch, on the page, in full screen and on the lock screen.
 - [ ] Skip by swipe and by arrow key: the button looks pressed. The left button as shuffle, repeat and favorite, with Spotify and with Music.
-- [ ] Connect AirPods: they turn in the notch and show their battery. Again with *Symbols*. A device at 20% or less gives one warning.
+- [ ] Take AirPods out of the case: they turn in the notch and show their battery, every time and only once. Putting them back shows nothing. With one in the case, the date page still lists them once. Again with *Symbols*. A device at 20% or less gives one warning.
 - [ ] iPhone by cable: its exact level. Without the cable: a rough one with "~".
 - [ ] Timer: start, add time, pause, let it end with a full-screen app in front, with the Mac locked, and across a restart of Glance. It rings, and a click, a swipe up or the page end it.
 - [ ] Keep awake: the display stays on past its usual time. Mute: a call or a recording hears nothing, and quitting Glance turns the microphone on again.

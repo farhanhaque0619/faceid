@@ -64,13 +64,24 @@ enum MediaCheck {
         // Sees which app macOS considers active.
         let observer = MediaBridge(library: library, defaults: UserDefaults(suiteName: folder.appending(path: "observer").path) ?? .standard)
         var active = ""
-        observer.onSources = { _, id in active = id ?? "" }
+        // What each of the two helpers said and when, for the case that something fails.
+        var history: [String] = []
+        let began = Date()
+        func remember(_ who: String, _ sources: [MediaSource], _ id: String?) {
+            let states = sources.map { "\($0.bundleID.split(separator: ".").last ?? "?")\($0.isPlaying ? "+" : "-")" }.joined(separator: " ")
+            history.append(String(format: "%6.2f %@ active %@ | %@", Date().timeIntervalSince(began), who, id?.split(separator: ":").first.map { String($0.suffix(9)) } ?? "none", states))
+        }
+        observer.onSources = { sources, id in
+            active = id ?? ""
+            remember("observer", sources, id)
+        }
         observer.start()
         // Real apps are none of this check's business. It never sees them, so no command can
         // reach one, and it ends as soon as one of them plays something.
         func leaveRealAppsAlone() {
             let receive = bridge.onSources
             bridge.onSources = { sources, id in
+                remember("service ", sources, id)
                 if let real = sources.first(where: { $0.isPlaying && !$0.bundleID.hasPrefix("dev.glance.standin.") }) {
                     print("Stopped: \(real.name) is playing. Run this when you aren't listening to anything.")
                     for player in ["A", "B"] {
@@ -158,7 +169,9 @@ enum MediaCheck {
         check("macOS switches players as before", await until { active.contains("standin.A") }, active)
         await order("A", "pause")
         await order("B", "play")
+        history.append(String(format: "%6.2f A paused, B told to play", Date().timeIntervalSince(began)))
         let switched = await until { active.contains("standin.B") }
+        if !switched { print(history.suffix(24).map { "        " + $0 }.joined(separator: "\n")) }
         check("in both directions", switched, switched ? active : "\(active), \(media.sources.map { "\($0.bundleID.suffix(9)) \($0.isPlaying ? "plays" : "rests")" }.joined(separator: ", ")), B heard \(log("B").suffix(4).joined(separator: " "))")
 
         print("Cost while something plays")

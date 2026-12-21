@@ -159,6 +159,62 @@ import Testing
     }
 }
 
+@Suite struct ConnectionWatchTests {
+    typealias One = ConnectionWatch.Headphones
+
+    @Test func everyTimeTheyLeaveTheCase() {
+        var w = ConnectionWatch()
+        #expect(w.update([], at: 0) == nil)
+        #expect(w.update([One(name: "Pods", isCurrent: false, isCharging: false)], at: 1) == "Pods", "new on the list")
+        #expect(w.update([One(name: "Pods", isCurrent: true, isCharging: false)], at: 2) == nil, "the sound moving over belongs to it")
+        // macOS keeps them on the list from here on.
+        for time in [30.0, 40, 50] {
+            #expect(w.update([One(name: "Pods", isCurrent: true, isCharging: true)], at: time) == nil, "back in the case")
+            #expect(w.update([One(name: "Pods", isCurrent: true, isCharging: false)], at: time + 5) == "Pods", "and out again, however soon")
+        }
+    }
+
+    /// Recorded from real AirPods Pro: taken off, put into the case, and taken out again.
+    @Test func aRealRecording() {
+        var w = ConnectionWatch(), shown: [Double] = []
+        typealias Step = (time: Double, isListed: Bool, isCurrent: Bool, isCharging: Bool)
+        let steps: [Step] = [
+            (41.0, true, true, false), (46.2, false, false, false), (49.2, true, true, false), (49.3, true, false, false), (49.6, true, false, true),
+            (57.5, false, false, true), (61.4, false, false, false), (62.5, true, true, false), (62.8, true, true, false),
+        ]
+        func list(at time: Double) -> [One] {
+            guard let step = steps.last(where: { $0.time <= time }), step.isListed else { return [] }
+            return [One(name: "Pods", isCurrent: step.isCurrent, isCharging: step.isCharging)]
+        }
+        for step in steps {
+            guard let name = w.update(list(at: step.time), at: step.time) else { continue }
+            if w.confirm(name, in: list(at: step.time + ConnectionWatch.patience)) { shown.append(step.time) }
+        }
+        #expect(shown == [62.5], "once, when they come out, and not on the way in")
+    }
+
+    @Test func soundThatMovesToThem() {
+        var w = ConnectionWatch()
+        _ = w.update([One(name: "Pods", isCurrent: true)], at: 0)
+        #expect(w.update([One(name: "Pods", isCurrent: false)], at: 10) == nil)
+        #expect(w.update([One(name: "Pods", isCurrent: true)], at: 15) == "Pods")
+        #expect(w.update([One(name: "Pods", isCurrent: false)], at: 20) == nil)
+        #expect(w.update([One(name: "Pods", isCurrent: true)], at: 26) == nil, "back and forth between a phone and the Mac")
+        #expect(w.update([One(name: "Pods", isCurrent: false)], at: 60) == nil)
+        #expect(w.update([One(name: "Pods", isCurrent: true)], at: 70) == "Pods")
+    }
+
+    @Test func whatIsThereAtTheStartIsNotNews() {
+        var w = ConnectionWatch()
+        #expect(w.update([One(name: "Pods", isCurrent: true, isCharging: false)], at: 0) == nil)
+        #expect(w.update([One(name: "Pods", isCurrent: true, isCharging: false)], at: 1) == nil)
+        #expect(w.update([], at: 2) == nil)
+        #expect(w.update([One(name: "Pods", isCurrent: false)], at: 3) == "Pods")
+        #expect(w.update([One(name: "Pods", isCurrent: false), One(name: "Box", isCurrent: false, isCharging: true)], at: 4) == nil, "still in its case")
+        #expect(w.update([One(name: "Pods", isCurrent: false), One(name: "Box", isCurrent: false, isCharging: false)], at: 5) == "Box")
+    }
+}
+
 @Suite struct PlayerOptionTests {
     @Test func repeatGoesRound() {
         #expect([1, 3, 2].map(PlayerOption.nextRepeat) == [3, 2, 1])

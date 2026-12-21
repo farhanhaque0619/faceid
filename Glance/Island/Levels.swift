@@ -62,10 +62,9 @@ private enum Audio {
 final class SoundControl: LevelControl {
     /// Another output was chosen, or headphones came or went.
     var onDeviceChange: (() -> Void)?
-    /// Something new that connected over Bluetooth.
-    var onConnect: ((Output) -> Void)?
+    /// The list of outputs changed.
+    var onListChange: (() -> Void)?
     private var listeners: [Audio.Listener] = []
-    private var wireless: Set<String> = []
 
     private static let volume = Audio.address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioObjectPropertyScopeOutput)
     private static let mute = Audio.address(kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput)
@@ -77,22 +76,15 @@ final class SoundControl: LevelControl {
 
     func start() {
         guard listeners.isEmpty else { return }
-        wireless = Set(outputs().filter(\.isWireless).map(\.name))
         listeners = [
             Audio.Listener(kAudioHardwarePropertyDefaultOutputDevice) { [weak self] in self?.onDeviceChange?() },
-            Audio.Listener(kAudioHardwarePropertyDevices) { [weak self] in self?.lookForNew() },
+            Audio.Listener(kAudioHardwarePropertyDevices) { [weak self] in self?.onListChange?() },
         ]
     }
 
     func stop() {
         for listener in listeners { listener.stop() }
         listeners = []
-    }
-
-    private func lookForNew() {
-        let now = outputs().filter(\.isWireless), new = now.first { !wireless.contains($0.name) }
-        wireless = Set(now.map(\.name))
-        if let new { onConnect?(new) }
     }
 
     func read() -> LevelReading? {

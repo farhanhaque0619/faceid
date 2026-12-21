@@ -18,7 +18,8 @@ final class IslandServices {
     @ObservationIgnored private let alerts = DeviceBatteries()
     @ObservationIgnored private var watch = DeviceWatch()
     @ObservationIgnored private var check: Timer?
-    @ObservationIgnored private var announced: [String: TimeInterval] = [:]
+    @ObservationIgnored private var connections = ConnectionWatch()
+    @ObservationIgnored private var accessories: DeviceBatteries.Listener?
     @ObservationIgnored private let settings: SettingsStore
     @ObservationIgnored private let notch: NotchController
     @ObservationIgnored private let rivals: NotchRivals
@@ -58,7 +59,9 @@ final class IslandServices {
         sound.onDeviceChange = { [weak self] in
             self?.updateKeys()
             if let self { self.notch.pages.levels[.sound] = self.sound.read() }
+            self?.lookForConnections()
         }
+        sound.onListChange = { [weak self] in self?.lookForConnections() }
         power.onChange = { [weak self] in self?.batteryChanged($0) }
         power.onLowPowerMode = { [weak self] in self?.lowPowerChanged($0) }
         notch.pages.onOpen = { [weak self] in self?.opened() }
@@ -76,7 +79,6 @@ final class IslandServices {
         }
         fullScreen.onChange = { [weak notch] in notch?.coveredDisplay = $0 }
         fullScreen.state.showOutputs = { [weak self] in self?.showOutputs() }
-        sound.onConnect = { [weak self] in self?.connected($0) }
         notch.onSkip = { [weak self] in self?.media.skip(forward: $0) }
         token = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateKeys() }
@@ -108,6 +110,9 @@ final class IslandServices {
             battery = BatteryWatch()
             power.start()
             tap.start()
+            connections = ConnectionWatch()
+            accessories = DeviceBatteries.Listener { [weak self] in self?.lookForConnections() }
+            lookForConnections()
             timer.restore()
             watch = DeviceWatch()
             checkDevices()
@@ -116,6 +121,8 @@ final class IslandServices {
             closed()
             fullScreen.close(animated: false)
             awake.set(false)
+            accessories?.stop()
+            accessories = nil
             microphone.restore()
             check?.invalidate()
             check = nil
@@ -227,24 +234,37 @@ final class IslandServices {
 
     // MARK: Devices
 
-    /// AirPods, headphones or a speaker connected. Their battery follows a moment later.
-    private func connected(_ output: SoundControl.Output) {
-        let now = MonotonicClock.now()
-        // They come and go a few times while switching between a Mac and a phone.
-        guard options.battery.announcesConnections, announced[output.name].map({ now - $0 > 60 }) ?? true else { return }
-        announced[output.name] = now
-        let model = options.battery.showsModels ? IslandNotice.Model(name: output.name, symbol: output.symbol) : nil
+    /// The battery of headphones, by the name they have as a sound output.
+    private func battery(of output: SoundControl.Output) -> DeviceBattery? {
+        let name = DeviceWatch.connected(output.name, symbol: "", battery: nil).title
+        return DeviceBatteries.readAccessories().first { $0.kind == .headphones && $0.name == name }
+    }
+
+    private func headphones() -> [ConnectionWatch.Headphones] {
+        sound.outputs().filter(\.isWireless).map { ConnectionWatch.Headphones(name: $0.name, isCurrent: $0.isCurrent, isCharging: battery(of: $0)?.isCharging) }
+    }
+
+    /// Something changed that may mean that headphones are in use now: the list of sound
+    /// outputs, the chosen one, or whether an accessory charges.
+    private func lookForConnections() {
+        guard isRunning, let name = connections.update(headphones(), at: MonotonicClock.now()), options.battery.announcesConnections else { return }
         Task { [weak self] in
-            var battery: DeviceBattery?
-            // Drawn while the battery level is on its way.
-            if let model { await DeviceModels.prepare(model) }
-            for _ in 0..<6 where battery == nil {
-                battery = DeviceBatteries.readAccessories().first { $0.kind == .headphones && (DeviceWatch.connected(output.name, symbol: "", battery: nil).title == $0.name) }
-                if battery == nil { try? await Task.sleep(for: .milliseconds(400)) }
-            }
-            guard let self, isRunning else { return }
-            announce(DeviceWatch.connected(output.name, symbol: output.symbol, battery: battery), model)
+            try? await Task.sleep(for: .seconds(ConnectionWatch.patience))
+            guard let self, isRunning, connections.confirm(name, in: headphones()), let output = sound.outputs().first(where: { $0.name == name && $0.isWireless }) else { return }
+            await connected(output)
         }
+    }
+
+    /// AirPods, headphones or a speaker are in use. Their battery may follow a moment later.
+    private func connected(_ output: SoundControl.Output) async {
+        let model = options.battery.showsModels ? IslandNotice.Model(name: output.name, symbol: output.symbol) : nil
+        if let model { await DeviceModels.prepare(model) }
+        var battery: DeviceBattery?
+        for _ in 0..<6 where battery == nil {
+            battery = self.battery(of: output)
+            if battery == nil { try? await Task.sleep(for: .milliseconds(400)) }
+        }
+        if isRunning { announce(DeviceWatch.connected(output.name, symbol: output.symbol, battery: battery), model) }
     }
 
     private func announce(_ notice: IslandNotice, _ model: IslandNotice.Model?) {

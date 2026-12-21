@@ -1,6 +1,7 @@
 import AppKit
 import GlanceCore
 import IOKit.ps
+import notify
 
 /// Batteries of other devices, read while the island is open.
 ///
@@ -76,9 +77,26 @@ final class DeviceBatteries {
     private static let copy = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "IOPSCopyPowerSourcesByType").map { unsafeBitCast($0, to: CopyByType.self) }
     private static let accessoryType: Int32 = 4
 
+    /// Tells when an accessory's battery, or its charging, changes. The names aren't documented.
+    final class Listener {
+        private var tokens: [Int32] = []
+
+        init(_ action: @escaping @MainActor () -> Void) {
+            for event in ["attach", "source", "timeremaining"] {
+                var token: Int32 = 0
+                if notify_register_dispatch("com.apple.system.accpowersources.\(event)", &token, .main, { _ in MainActor.assumeIsolated { action() } }) == NOTIFY_STATUS_OK { tokens.append(token) }
+            }
+        }
+
+        func stop() {
+            for token in tokens { notify_cancel(token) }
+            tokens = []
+        }
+    }
+
     static func readAccessories() -> [DeviceBattery] {
         guard let info = copy?(accessoryType)?.takeRetainedValue(), let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return [] }
-        return list.compactMap { DeviceBattery(IOPSGetPowerSourceDescription(info, $0)?.takeUnretainedValue() as? [String: Any] ?? [:]) }
+        return DeviceBattery.joined(list.compactMap { DeviceBattery(IOPSGetPowerSourceDescription(info, $0)?.takeUnretainedValue() as? [String: Any] ?? [:]) })
     }
 }
 

@@ -19,6 +19,13 @@ import Testing
         #expect(Set(list.map(\.id)).count == 3)
     }
 
+    @Test func oneOfTwoInTheCase() {
+        let parts = [source("Headset", "Sam\u{2019}s AirPods Pro", 100), source("Headset", "Sam\u{2019}s AirPods Pro", 64, charging: true), source("Audio Battery Case", "Case", 70)]
+        let all = DeviceBattery.joined(parts.compactMap(DeviceBattery.init))
+        #expect(all.map(\.name) == ["AirPods", "Case"])
+        #expect(all[0].percentage == 64 && !all[0].isCharging)
+    }
+
     @Test func lowOnesComeFirst() {
         let list = list([source("Headset", "AirPods", 90), source("Keyboard", "Magic Keyboard", 12), source("Mouse", "Mouse", 15, charging: true)])
         #expect(list.map(\.kind) == [.keyboard, .headphones, .mouse])

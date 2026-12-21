@@ -62,6 +62,16 @@ public struct DeviceBattery: Sendable, Equatable, Identifiable {
     /// An exact level is better than a rough one of the same device.
     public static func merged(exact: [DeviceBattery], rough: [DeviceBattery]) -> [DeviceBattery] { exact + rough.filter { device in !exact.contains { $0.id == device.id } } }
 
+    /// With one AirPod in the case, macOS lists the left and the right one apart. To you they
+    /// are one thing: as full as the emptier one, and charging only if both are.
+    public static func joined(_ devices: [DeviceBattery]) -> [DeviceBattery] {
+        devices.reduce(into: []) { all, device in
+            guard let i = all.firstIndex(where: { $0.id == device.id }) else { return all.append(device) }
+            all[i].percentage = min(all[i].percentage, device.percentage)
+            all[i].isCharging = all[i].isCharging && device.isCharging
+        }
+    }
+
     /// Low ones first, then by kind.
     public static func sorted(_ devices: [DeviceBattery]) -> [DeviceBattery] {
         devices.sorted { ($0.isLow ? 0 : 1, $0.kind.rawValue, $0.name) < ($1.isLow ? 0 : 1, $1.kind.rawValue, $1.name) }
@@ -116,5 +126,59 @@ public struct DeviceWatch: Sendable {
     /// "AirPods 85%", for something that has just connected.
     public static func connected(_ name: String, symbol: String, battery: DeviceBattery?) -> IslandNotice {
         IslandNotice(kind: .connection, title: DeviceBattery.short(name) ?? "Headphones", detail: battery?.level, symbol: symbol, tint: battery.map { .battery($0.percentage) } ?? .plain)
+    }
+}
+
+/// Finds the moment when headphones start to be used with this Mac.
+///
+/// A new sound output is only the simplest sign. macOS keeps AirPods on its list after they
+/// went back into their case, so taking them out again changes nothing there. What does
+/// change is that they stop charging, or that the sound moves to them.
+public struct ConnectionWatch: Sendable {
+    public struct Headphones: Sendable, Equatable {
+        public var name: String
+        public var isCurrent: Bool
+        /// `nil` if they don't say. AirPods charge while they are in their case.
+        public var isCharging: Bool?
+        public init(name: String, isCurrent: Bool, isCharging: Bool? = nil) {
+            self.name = name
+            self.isCurrent = isCurrent
+            self.isCharging = isCharging
+        }
+    }
+
+    /// Taking them out, putting them in and the sound moving over are one event to you.
+    static let quiet: TimeInterval = 20
+    private var known: [String: Headphones]?
+    private var shown: [String: TimeInterval] = [:]
+
+    public init() {}
+
+    /// Call with every sign of a change. Returns the ones to show, if any.
+    public mutating func update(_ list: [Headphones], at now: TimeInterval) -> String? {
+        let old = known
+        known = Dictionary(list.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+        // What was there when Glance started isn't news.
+        guard let old else { return nil }
+        // Back in the case or really gone: the next time counts again, however soon it is.
+        for name in shown.keys where known?[name] == nil || known?[name]?.isCharging == true { shown[name] = nil }
+        for one in list where one.isCharging != true {
+            let before = old[one.name]
+            let isNew = before == nil, tookOver = one.isCurrent && before?.isCurrent == false, leftTheCase = before?.isCharging == true && one.isCharging == false
+            guard isNew || tookOver || leftTheCase else { continue }
+            defer { shown[one.name] = now }
+            if let last = shown[one.name], now - last < Self.quiet { continue }
+            return one.name
+        }
+        return nil
+    }
+
+    /// On their way into the case, AirPods look connected for a moment. So a second look
+    /// this much later decides, and if they aren't in use then, it didn't count.
+    public static let patience: TimeInterval = 0.8
+    public mutating func confirm(_ name: String, in list: [Headphones]) -> Bool {
+        if list.contains(where: { $0.name == name && $0.isCharging != true }) { return true }
+        shown[name] = nil
+        return false
     }
 }
