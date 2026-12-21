@@ -347,8 +347,10 @@ display on, as video players and calls do, or while a full-screen app is in fron
 without a permission. Glance never listens to it. It sees whether an app is using the
 microphone, to show the reminder over a full-screen call.
 
-**The 3D headphones** are formulas in `DeviceModel.swift`. They are drawn into 72 small
-pictures when headphones connect, in about 0.1 s, and played like a flip book.
+**The turning headphones** are 72 small frames each in `Glance/Resources/Headphones`, made
+with ChatGPT for this project from a description, and cut from its videos by
+`scripts/make-headphones.sh`. They are played like a flip book, so nothing is drawn while
+they turn.
 
 **If Glance hangs at the lock screen,** a separate thread notices within about 8 seconds
 and ends it, and macOS removes its window. Its windows can't take the keyboard at any

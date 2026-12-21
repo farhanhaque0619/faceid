@@ -1,6 +1,6 @@
 # Alcove and Glance, side by side
 
-State of Glance 1.5.2, against Alcove 1.7.11. Decide from the last column
+State of Glance 1.6.0, against Alcove 1.7.11. Decide from the last column
 whether you can do without Alcove yet. **For now, keep it if you use its calendar
 or Focus features, or its other lock screen widgets.**
 
@@ -81,7 +81,7 @@ see the Dynamic Island part of [QA-CHECKLIST.md](QA-CHECKLIST.md).
 | --- | --- | --- |
 | Calendar, countdown, joining calls, Fantastical, Notion Calendar | Not planned | Out of scope |
 | Battery levels of AirPods and other devices | Done | On the date page, with warnings. An iPhone's is exact by cable or Wi-Fi, rough nearby |
-| AirPods connecting, 3D or symbols | Done † | Also AirPods Max and Beats Studio. The models are our own |
+| AirPods connecting, 3D or symbols | Done † | Also AirPods Max and Beats Studio. Made with ChatGPT for this project, not taken from Alcove |
 | Focus changes | Stage 3 | Needs Full Disk Access |
 | Now playing on the lock screen | Done † | |
 | Other lock screen widgets, sounds | Missing | |

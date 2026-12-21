@@ -23,6 +23,11 @@ https://github.com/ungive/mediaremote-adapter, BSD 3-Clause License
 The idea of reaching MediaRemote through the Perl that comes with macOS is from there.
 `MediaHelper/MediaHelper.m` was written from scratch and contains none of its code.
 
+## Turning headphones
+
+The frames in `Glance/Resources/Headphones` were cut from short videos that the project's
+owner made with ChatGPT for Glance. They show no logos.
+
 ## InsightFace face recognition model
 
 https://github.com/deepinsight/insightface

@@ -337,7 +337,7 @@ struct BatterySettings: View {
                         Text("Symbols").tag(false)
                     } label: {
                         Text("Style")
-                        Text("In 3D: AirPods, AirPods Pro, AirPods Max and Beats Studio.")
+                        Text("Turning in 3D: AirPods, AirPods Pro, AirPods Max and Beats Studio.")
                     }
                     .pickerStyle(.segmented)
                     Button("Preview") { model.island.previewConnection() }

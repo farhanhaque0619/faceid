@@ -1,7 +1,7 @@
 # Homebrew cask template. Put it in your own tap (homebrew-tap/Casks/glance.rb),
 # then fill in the checksum. The app should be notarized.
 cask "glance" do
-  version "1.5.2"
+  version "1.6.0"
   sha256 "CHANGE: printed by scripts/release.sh"
 
   url "https://github.com/farhanhaque0619/glance-releases/releases/download/v#{version}/Glance.dmg"

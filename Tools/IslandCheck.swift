@@ -134,9 +134,10 @@ enum IslandCheck {
         print(String(format: "        20 s: %.4f%% of one core, %d wakeups", (after.cpu - before.cpu) / 20 * 100, after.wakeups - before.wakeups))
         print("        because of: \(Wakeups.counts.isEmpty ? "nothing of Glance's" : Wakeups.counts.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))")
         // Switching desktops or apps meanwhile is work that you caused, and it is reported as such.
-        let outside = ["desktops or screens", "apps opened or quit", "notch"], ownOnly = Wakeups.counts.filter { !outside.contains($0.key) }.isEmpty
-        let events = max(Wakeups.counts["desktops or screens", default: 0] + Wakeups.counts["apps opened or quit", default: 0], 1), cost = after.cpu - before.cpu
-        check("costs nothing worth mentioning", cost / 20 < 0.001 || (ownOnly && cost / Double(events) < 0.015),
+        // Headphones that connect show a notice, with frames to read; about 0.1 s of work.
+        let outside = ["desktops or screens", "apps opened or quit", "headphones", "notch"], ownOnly = Wakeups.counts.filter { !outside.contains($0.key) }.isEmpty
+        let events = max(outside.dropLast().reduce(0) { $0 + Wakeups.counts[$1, default: 0] }, 1), cost = after.cpu - before.cpu
+        check("costs nothing worth mentioning", cost / 20 < 0.001 || (ownOnly && cost / Double(events) < 0.08),
               cost / 20 < 0.001 ? "" : String(format: "%.0f ms for each thing you did", cost / Double(events) * 1000))
         settings.values.island.isOn = false
         island.update()

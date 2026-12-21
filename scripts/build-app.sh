@@ -48,7 +48,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 binaries=(); for arch in $ARCHS; do binaries+=("$WORK/$arch/Glance"); done
 lipo -create "${binaries[@]}" -output "$APP/Contents/MacOS/Glance"
 strip -x "$APP/Contents/MacOS/Glance"
-cp -R "$WORK/ArcFace.mlmodelc" "$APP/Contents/Resources/"
+cp -R "$WORK/ArcFace.mlmodelc" "$ROOT/Glance/Resources/Headphones" "$APP/Contents/Resources/"
 cp "$ROOT/Glance/Resources/AppIcon.icns" "$ROOT/LICENSE" "$ROOT/THIRD-PARTY-NOTICES.md" "$APP/Contents/Resources/"
 sed -e 's|\$(EXECUTABLE_NAME)|Glance|' -e "s|\$(PRODUCT_BUNDLE_IDENTIFIER)|$BUNDLE_ID|" -e "s|\$(MARKETING_VERSION)|$VERSION|" \
   -e "s|\$(CURRENT_PROJECT_VERSION)|$BUILD_NUMBER|" -e "s|\$(MACOSX_DEPLOYMENT_TARGET)|$DEPLOYMENT_TARGET|" \

@@ -70,6 +70,7 @@ enum IslandShots {
 
     /// Headphones connecting, as it happens.
     private static func models(_ notch: IslandAnchor) async throws {
+        DeviceModels.folder = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path: "Glance/Resources/Headphones")
         var film: [CGImage?] = []
         for (model, level) in [(IslandNotice.Model.airPodsPro, 85), (.airPods, 45), (.airPodsMax, 15), (.beatsStudio, 72)] {
             await DeviceModels.prepare(model)
