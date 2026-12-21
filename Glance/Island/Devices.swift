@@ -4,20 +4,42 @@ import IOKit.ps
 
 /// Batteries of other devices, read while the island is open.
 ///
-/// Both sources are undocumented and need no permission, no account and no internet:
+/// The sources are undocumented and need no permission, no account and no internet:
 /// - Accessories: what macOS knows about AirPods and their case, a Magic Mouse,
 ///   Trackpad or Keyboard, and others that report a level over Bluetooth.
 /// - An iPhone or cellular iPad nearby: the list behind Personal Hotspot in the Wi-Fi
 ///   menu. macOS gives the level only in steps, so it is shown as "~50%". Glance only
 ///   looks at the list and never turns a hotspot on.
+/// - An iPhone or iPad that trusts this Mac: its exact level, see `TrustedDevices`.
 /// Without them the devices are simply missing.
 final class DeviceBatteries {
     var onChange: (([DeviceBattery]) -> Void)?
     private var accessories: [DeviceBattery] = [], phones: [DeviceBattery] = []
+    private(set) var exact: [DeviceBattery] = []
+    private var wantsPhones = false
     private var browser: PhoneBrowser?
+    private let trusted: TrustedDevices
+
+    init(trusted: TrustedDevices = TrustedDevices()) {
+        self.trusted = trusted
+        trusted.onChange = { [weak self] in
+            self?.exact = $0
+            self?.publish()
+        }
+    }
+
+    /// Goes on hearing about trusted devices while the island is on. That costs nothing until one comes or goes.
+    func follow(_ on: Bool) {
+        if on { trusted.start() } else {
+            trusted.stop()
+            exact = []
+        }
+    }
 
     func start(devices: Bool, phones wantsPhones: Bool) {
         accessories = devices ? Self.readAccessories() : []
+        self.wantsPhones = wantsPhones
+        if wantsPhones { trusted.refresh() }
         if !wantsPhones {
             stop()
             phones = []
@@ -46,7 +68,7 @@ final class DeviceBatteries {
         browser = nil
     }
 
-    private func publish() { onChange?(DeviceBattery.sorted(accessories + phones)) }
+    private func publish() { onChange?(DeviceBattery.sorted(accessories + (wantsPhones ? DeviceBattery.merged(exact: exact, rough: phones) : []))) }
 
     // MARK: Accessories
 
@@ -91,7 +113,7 @@ private final class PhoneBrowser {
                 /// Asking for a value that isn't there would end the app.
                 func value(_ key: String) -> Any? { device.responds(to: NSSelectorFromString(key)) ? device.value(forKey: key) : nil }
                 guard let level = value("batteryLife") as? Int else { return nil }
-                return DeviceBattery(phone: value("deviceName") as? String ?? "", id: value("deviceIdentifier") as? String ?? "phone", model: value("model") as? String ?? "", percentage: level)
+                return DeviceBattery(phone: value("deviceName") as? String ?? "", model: value("model") as? String ?? "", percentage: level, isRough: true)
             })
         }
     }

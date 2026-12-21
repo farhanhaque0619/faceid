@@ -10,6 +10,15 @@ final class IslandServices {
 
     private(set) var status = Status.off
     let media: MediaService
+    let timer: TimerService
+    @ObservationIgnored let fullScreen: FullScreenPlayer
+    @ObservationIgnored private let lockScreen: LockScreenPlayer
+    @ObservationIgnored private let awake = KeepAwake()
+    @ObservationIgnored private let microphone = Microphone()
+    @ObservationIgnored private let alerts = DeviceBatteries()
+    @ObservationIgnored private var watch = DeviceWatch()
+    @ObservationIgnored private var check: Timer?
+    @ObservationIgnored private var announced: [String: TimeInterval] = [:]
     @ObservationIgnored private let settings: SettingsStore
     @ObservationIgnored private let notch: NotchController
     @ObservationIgnored private let rivals: NotchRivals
@@ -29,7 +38,11 @@ final class IslandServices {
 
     init(settings: SettingsStore, notch: NotchController, rivals: NotchRivals = NotchRivals(), bridge: MediaBridge = MediaBridge()) {
         self.settings = settings
-        media = MediaService(settings: settings, notch: notch, bridge: bridge)
+        let media = MediaService(settings: settings, notch: notch, bridge: bridge)
+        self.media = media
+        timer = TimerService(settings: settings, notch: notch)
+        fullScreen = FullScreenPlayer(media: media)
+        lockScreen = LockScreenPlayer(media: media, settings: settings, notch: notch)
         self.rivals = rivals
         self.notch = notch
         rivals.onChange = { [weak self] in self?.update() }
@@ -53,13 +66,37 @@ final class IslandServices {
         notch.pages.onSet = { [weak self] in self?.slide($0, to: $1) }
         notch.pages.showOutputs = { [weak self] in self?.showOutputs() }
         notch.mediaMenu = { [weak self] in self?.media.menu() }
-        notch.onSkip = { [weak self] in self?.media.send($0 ? .next : .previous) }
+        notch.actions = { [weak self] in self?.menuItems() ?? [] }
+        notch.onAcknowledge = { [weak self] in self?.timer.acknowledge(isDismissed: $0) }
+        notch.pages.timer = timer
+        connectSwitches()
+        media.onPublish = { [weak self] in
+            self?.fullScreen.update()
+            self?.lockScreen.update()
+        }
+        fullScreen.onChange = { [weak notch] in notch?.coveredDisplay = $0 }
+        fullScreen.state.showOutputs = { [weak self] in self?.showOutputs() }
+        sound.onConnect = { [weak self] in self?.connected($0) }
+        notch.onSkip = { [weak self] in self?.media.skip(forward: $0) }
         token = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateKeys() }
         }
     }
 
     private var options: IslandPreferences { settings.values.island }
+
+    private func connectSwitches() {
+        let pages = notch.pages
+        pages.onKeepAwake = { [weak self] in self?.awake.set($0) }
+        pages.onMuteMicrophone = { [weak self] in self?.microphone.setMuted($0) }
+        fullScreen.state.onKeepAwake = { [weak self] in self?.awake.set($0) }
+        awake.onChange = { [weak self] in
+            guard let self else { return }
+            pages.isKeptAwake = awake.isOn
+            fullScreen.state.isKeptAwake = awake.isOn
+        }
+        microphone.onChange = { [weak self] in pages.isMicrophoneMuted = self?.microphone.isMuted }
+    }
 
     /// Call at launch and when a setting changes.
     func update() {
@@ -71,14 +108,27 @@ final class IslandServices {
             battery = BatteryWatch()
             power.start()
             tap.start()
+            timer.restore()
+            watch = DeviceWatch()
+            checkDevices()
         } else if !wanted, isRunning {
             isRunning = false
             closed()
+            fullScreen.close(animated: false)
+            awake.set(false)
+            microphone.restore()
+            check?.invalidate()
+            check = nil
+            alerts.stop()
             tap.stop()
             power.stop()
             sound.stop()
         }
+        let options = options.battery
+        devices.follow(wanted && options.showsPhones)
+        alerts.follow(wanted && options.showsPhones && options.warnsForDevices)
         media.update(wanted: wanted)
+        lockScreen.update()
         updateKeys()
         updateStatus()
     }
@@ -87,7 +137,16 @@ final class IslandServices {
         isLocked = locked
         // The lock screen's keys belong to macOS.
         updateKeys()
+        awake.setLocked(locked)
+        if locked { fullScreen.close(animated: false) } else if isRunning { checkDevices() }
+        lockScreen.setLocked(locked && isRunning)
     }
+
+    /// Something that a restart of Glance would interrupt.
+    var isBusy: Bool { fullScreen.isOpen || awake.isOn || microphone.isMutedByGlance || notch.isOpen }
+
+    /// Glance is quitting.
+    func shutDown() { microphone.restore() }
 
     /// Ends the other notch app, when the user presses the button that says so.
     func quitRival() { rivals.running?.terminate() }
@@ -123,6 +182,7 @@ final class IslandServices {
     private func opened() {
         notch.pages.battery = PowerMonitor.read()
         for kind in LevelKind.allCases { notch.pages.levels[kind] = control(kind)?.read() }
+        notch.pages.isMicrophoneMuted = microphone.isMuted
         devices.start(devices: options.battery.showsDevices, phones: options.battery.showsPhones)
         // Without the permission, or once the keys were given up, the swipes stay with macOS too.
         if options.swipeCycles, tap.state == .running { swipes.start() }
@@ -132,6 +192,100 @@ final class IslandServices {
     private func closed() {
         swipes.stop()
         devices.stop()
+        // The page with "Again" has been seen.
+        timer.acknowledge(isDismissed: true)
+    }
+
+    // MARK: Right-click
+
+    private func menuItems() -> [NSMenuItem] {
+        var items: [NSMenuItem] = []
+        if media.current != nil {
+            items.append(NSMenuItem.running("Full Screen Player", symbol: "arrow.up.left.and.arrow.down.right") { [weak self] in
+                self?.fullScreen.open(on: NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main)
+            })
+        }
+        if timer.current != nil {
+            items.append(NSMenuItem.running("Cancel Timer", symbol: "timer") { [weak self] in self?.timer.cancel() })
+        } else {
+            let start = NSMenuItem(title: "Start Timer", action: nil, keyEquivalent: ""), choices = NSMenu()
+            start.image = NSImage(systemSymbolName: "timer", accessibilityDescription: nil)
+            for minutes in CountdownTimer.presets { choices.addItem(NSMenuItem.running(CountdownTimer.name(Double(minutes) * 60)) { [weak self] in self?.timer.start(minutes: minutes) }) }
+            start.submenu = choices
+            items.append(start)
+        }
+        let keep = NSMenuItem.running("Keep Awake", symbol: "cup.and.saucer") { [weak self] in if let self { awake.set(!awake.isOn) } }
+        keep.state = awake.isOn ? .on : .off
+        items.append(keep)
+        if let isMuted = microphone.isMuted {
+            let mute = NSMenuItem.running("Mute Microphone", symbol: "mic.slash") { [weak self] in self?.microphone.setMuted(!isMuted) }
+            mute.state = isMuted ? .on : .off
+            items.append(mute)
+        }
+        return items
+    }
+
+    // MARK: Devices
+
+    /// AirPods, headphones or a speaker connected. Their battery follows a moment later.
+    private func connected(_ output: SoundControl.Output) {
+        let now = MonotonicClock.now()
+        // They come and go a few times while switching between a Mac and a phone.
+        guard options.battery.announcesConnections, announced[output.name].map({ now - $0 > 60 }) ?? true else { return }
+        announced[output.name] = now
+        let model = options.battery.showsModels ? IslandNotice.Model(name: output.name, symbol: output.symbol) : nil
+        Task { [weak self] in
+            var battery: DeviceBattery?
+            // Drawn while the battery level is on its way.
+            if let model { await DeviceModels.prepare(model) }
+            for _ in 0..<6 where battery == nil {
+                battery = DeviceBatteries.readAccessories().first { $0.kind == .headphones && (DeviceWatch.connected(output.name, symbol: "", battery: nil).title == $0.name) }
+                if battery == nil { try? await Task.sleep(for: .milliseconds(400)) }
+            }
+            guard let self, isRunning else { return }
+            announce(DeviceWatch.connected(output.name, symbol: output.symbol, battery: battery), model)
+        }
+    }
+
+    private func announce(_ notice: IslandNotice, _ model: IslandNotice.Model?) {
+        var notice = notice
+        notice.model = model
+        notch.post(notice, for: model == nil ? 3.5 : 4.5)
+        Task {
+            // The pictures are only worth their memory while they show.
+            try? await Task.sleep(for: .seconds(12))
+            DeviceModels.forget()
+        }
+    }
+
+    /// For the button in Settings.
+    func previewConnection() {
+        let model = options.battery.showsModels ? IslandNotice.Model.airPodsPro : nil
+        Task {
+            if let model { await DeviceModels.prepare(model) }
+            announce(IslandNotice(kind: .connection, title: "AirPods", detail: "85%", symbol: "airpodspro", tint: .battery(85)), model)
+        }
+    }
+
+    /// Looks for devices that run low: now, after unlocking, and every quarter of an hour.
+    private func checkDevices() {
+        check?.invalidate()
+        check = nil
+        let options = options.battery
+        guard isRunning, options.warnsForDevices, options.showsDevices || options.showsPhones else { return }
+        let next = Timer.scheduledTimer(withTimeInterval: 900, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.checkDevices() } }
+        next.tolerance = 180
+        check = next
+        guard !isLocked else { return }
+        var found: [DeviceBattery] = []
+        alerts.onChange = { found = $0 }
+        alerts.start(devices: options.showsDevices, phones: options.showsPhones)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard let self else { return }
+            alerts.stop()
+            if isRunning, !isLocked, let notice = watch.update(found, threshold: self.options.battery.threshold) { notch.post(notice, for: self.options.battery.duration) }
+        }
     }
 
     private func showOutputs() {
@@ -190,6 +344,7 @@ final class IslandServices {
 
     private func batteryChanged(_ state: BatteryWatch.State) {
         notch.pages.battery = state
+        awake.batteryChanged(percentage: state.percentage, isPluggedIn: state.isPluggedIn)
         guard let notice = battery.update(state, threshold: options.battery.threshold), options.battery.isOn else { return }
         let isWarning = notice.title == "Low Battery"
         if isWarning, !options.battery.warnsWhenLow { return }

@@ -55,6 +55,8 @@ final class MediaBridge {
 
     func send(_ command: MediaCommand, to source: String) { write(["command": command.rawValue, "source": source]) }
     func setShuffle(_ on: Bool, in source: String) { write(["shuffle": on, "source": source]) }
+    func setRepeat(_ mode: Int, in source: String) { write(["repeat": mode, "source": source]) }
+    func setLiked(_ on: Bool, in source: String) { write(["like": on, "source": source]) }
     func seek(to time: TimeInterval, in source: String) { write(["seek": time, "source": source]) }
 
     private func write(_ message: [String: Any]) {

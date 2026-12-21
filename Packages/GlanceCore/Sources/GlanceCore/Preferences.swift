@@ -56,6 +56,12 @@ public struct Preferences: Codable, Sendable, Equatable {
     public var authorizeAtLaunch = true
     public var appearance = AppearanceChoice.system
     public var checkForUpdates = false
+    /// Also installs what the daily check finds.
+    public var updatesAutomatically = false
+    /// The question whether to update automatically is asked once.
+    public var wasAskedAboutUpdates = false
+    /// Survives a restart of the app.
+    public var timer: CountdownTimer?
     /// Set when a typed password failed to unlock the Mac. Blocks typing until
     /// the user enters and verifies it again.
     public var passwordNeedsReentry = false
@@ -99,6 +105,9 @@ public struct Preferences: Codable, Sendable, Equatable {
         authorizeAtLaunch = read(.authorizeAtLaunch, d.authorizeAtLaunch)
         appearance = read(.appearance, d.appearance)
         checkForUpdates = read(.checkForUpdates, d.checkForUpdates)
+        updatesAutomatically = read(.updatesAutomatically, d.updatesAutomatically)
+        wasAskedAboutUpdates = read(.wasAskedAboutUpdates, d.wasAskedAboutUpdates)
+        timer = read(.timer, d.timer)
         passwordNeedsReentry = read(.passwordNeedsReentry, d.passwordNeedsReentry)
         acceptedDisclaimer = read(.acceptedDisclaimer, d.acceptedDisclaimer)
         onboardingComplete = read(.onboardingComplete, d.onboardingComplete)

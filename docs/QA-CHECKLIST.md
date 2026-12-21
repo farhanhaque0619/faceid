@@ -108,13 +108,23 @@ Quit Alcove first, then turn on *Settings > Notch > Dynamic Island*.
 - [ ] The same with *System Settings > Trackpad > More Gestures* set to four fingers, and off.
 - [ ] The dots turn pages by a click.
 - [ ] Date page: levels match the ones in Control Center. An iPhone nearby shows within a second and goes when it is switched off. Without any device the page is shorter.
-- [ ] Lock the Mac while music plays, and unlock by face: no song on the lock screen, and it is back afterwards.
-- [ ] `./scripts/island-check.sh` and `./scripts/media-check.sh` pass.
+- [ ] Lock the Mac while music plays: the card shows below the clock and away from the password field, its buttons work, and typing still goes to the password field, also right after a click on the card. Unlock by face, by Touch ID and by typing: each works, and the card is gone at once.
+- [ ] The same with a second display, with the display asleep and awake again, and with the song ending meanwhile.
+- [ ] Right-click the notch, closed and open: *Full Screen Player* opens it. Escape, the cross and locking close it. Space and the arrow keys work. Without a move of the pointer, only the cover and the names stay.
+- [ ] Pause and play: the cover steps back and comes forward, in the notch, on the page, in full screen and on the lock screen.
+- [ ] Skip by swipe and by arrow key: the button looks pressed. The left button as shuffle, repeat and favorite, with Spotify and with Music.
+- [ ] Connect AirPods: they turn in the notch and show their battery. Again with *Symbols*. A device at 20% or less gives one warning.
+- [ ] iPhone by cable: its exact level. Without the cable: a rough one with "~".
+- [ ] Timer: start, add time, pause, let it end with a full-screen app in front, with the Mac locked, and across a restart of Glance. It rings, and a click, a swipe up or the page end it.
+- [ ] Keep awake: the display stays on past its usual time. Mute: a call or a recording hears nothing, and quitting Glance turns the microphone on again.
+- [ ] `./scripts/island-check.sh` and `./scripts/media-check.sh` pass. The second one takes over the play key for a minute, so nobody may be listening to anything.
 
 ## Updates
 
 - [ ] `./scripts/update-check.sh` passes.
 - [ ] From the previous release in Applications: *Check for Updates*, then *Update and Reopen*. Glance comes back with the new version, and faces, password and settings are still there.
+- [ ] After the first update by hand, Glance asks once whether to update automatically.
+- [ ] Automatic updates: nothing happens while face unlock is ready, and the update installs after *Lock Session Now*.
 - [ ] Camera and Accessibility are still allowed afterwards, and the next unlock works without adding anything again.
 - [ ] Without a network: a clear message, and the installed version still runs.
 - [ ] Download the disk image with a browser on a Mac that never had Glance, and follow the steps in the README.

@@ -26,12 +26,19 @@ import Testing
     }
 
     @Test func phonesAreRough() {
-        let phone = DeviceBattery(phone: "Sam\u{2019}s iPhone", id: "a", model: "iPhone17,1", percentage: 50)
+        let phone = DeviceBattery(phone: "Sam\u{2019}s iPhone", model: "iPhone17,1", percentage: 50, isRough: true)
         #expect(phone?.level == "~50%" && phone?.name == "iPhone" && phone?.symbol == "iphone")
-        let tablet = DeviceBattery(phone: "", id: "b", model: "iPad16,3", percentage: 20)
+        let tablet = DeviceBattery(phone: "", model: "iPad16,3", percentage: 20, isRough: true)
         #expect(tablet?.name == "iPad" && tablet?.kind == .tablet && tablet?.isLow == true)
-        #expect(DeviceBattery(phone: "x", id: "c", model: "iPhone1,1", percentage: 0) == nil)
-        #expect(DeviceBattery(phone: "x", id: "c", model: "iPhone1,1", percentage: 101) == nil)
+        #expect(DeviceBattery(phone: "x", model: "iPhone1,1", percentage: 0, isRough: true) == nil)
+        #expect(DeviceBattery(phone: "x", model: "iPhone1,1", percentage: 101, isRough: false) == nil)
+    }
+
+    @Test func exactLevelsReplaceRoughOnes() throws {
+        let rough = try [#require(DeviceBattery(phone: "A", model: "iPhone17,1", percentage: 75, isRough: true)), #require(DeviceBattery(phone: "B", model: "iPhone15,2", percentage: 50, isRough: true))]
+        let exact = try #require(DeviceBattery(phone: "A", model: "iPhone17,1", percentage: 69, isCharging: true, isRough: false))
+        #expect(DeviceBattery.merged(exact: [exact], rough: rough).map(\.level) == ["69%", "~50%"])
+        #expect(DeviceBattery.merged(exact: [], rough: rough) == rough)
     }
 
     @Test func oddEntriesAreLeftOut() {

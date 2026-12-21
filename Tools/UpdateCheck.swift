@@ -1,9 +1,11 @@
 // Runs the real updater against prepared good and bad versions. No network: the
 // files come from a folder. Nothing outside that folder is touched, and the app it
 // replaces is a stand-in. Run by scripts/update-check.sh.
+import AppKit
 import CryptoKit
 import Foundation
 import GlanceCore
+import LocalAuthentication
 
 @main
 enum UpdateCheck {
@@ -57,6 +59,56 @@ enum UpdateCheck {
         try await expect("an app that was never moved out of the disk image", Offer(zip: "good"), says: "Move Glance", inside: "AppTranslocation/x")
         try await expect("an ad-hoc copy takes a properly signed update", Offer(zip: "good"), installs: true, installed: "adhoc-installed")
         try await reopens()
+        try await automatic()
+    }
+
+    /// An unprotected key in memory, for a made-up session.
+    nonisolated private final class SampleKeyStore: SessionKeyStore {
+        let name = "sample"
+        private let key = SymmetricKey(size: .bits256)
+        func hasKey() -> Bool { true }
+        func createKey(authenticatedWith context: LAContext) throws -> SymmetricKey { key }
+        func loadKey(authenticatedWith context: LAContext) throws -> SymmetricKey { key }
+        func deleteKey() throws {}
+    }
+
+    /// The whole app, as far as it decides when to update by itself.
+    private static func automatic() async throws {
+        // It looks at the app's windows, which a command line tool doesn't have by itself.
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        func run(_ isOn: Bool, _ steps: (AppModel) async throws -> Void) async throws -> Int {
+            let folder = root.appending(path: "auto-\(UUID().uuidString)", directoryHint: .isDirectory), app = folder.appending(path: "Glance.app", directoryHint: .isDirectory)
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try files.copyItem(at: root.appending(path: "installed/Glance.app"), to: app)
+            let data = try Data(contentsOf: root.appending(path: "good.zip")), log = Log()
+            let feed = try JSONEncoder().encode(SignedUpdate(UpdateManifest(
+                bundleID: "dev.glance.updatetest", version: "1.1.0", minimumSystem: "15.0", archive: URL(string: "https://example.invalid/Glance.zip")!,
+                size: data.count, sha256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(), page: URL(string: "https://example.invalid/")!
+            ), key: key))
+            guard let defaults = UserDefaults(suiteName: folder.appending(path: "preferences").path) else { return -1 }
+            let updater = Updater(source: UpdateSource(
+                feed: URL(string: "https://example.invalid/update.json"), publicKey: key.publicKey.rawRepresentation, version: "1.0.0", bundleID: "dev.glance.updatetest", system: "15.1.0", app: app,
+                fetch: { _ in feed }, download: { _, _, destination in AsyncThrowingStream { $0.finish(throwing: Result { try data.write(to: destination) }.failure) } }, relaunch: { log.relaunched.append($0) }
+            ), defaults: defaults)
+            let model = AppModel(directory: folder.appending(path: "data"), defaults: defaults, keyStore: SampleKeyStore(), updates: updater) { _ in LAContext() }
+            model.settings.values.updatesAutomatically = isOn
+            try await steps(model)
+            try await Task.sleep(for: .seconds(1.5))
+            return log.relaunched.count
+        }
+        let off = try await run(false) { await $0.updates.check() }
+        report("switched off, an update that was found waits for the button", off == 0 ? [] : ["installed \(off) times"])
+        let on = try await run(true) { await $0.updates.check() }
+        report("switched on, it installs without a session to lose", on == 1 ? [] : ["installed \(on) times"])
+        var during = -1
+        let after = try await run(true) { model in
+            try await model.session.authorize(reason: "")
+            await model.updates.check()
+            try await Task.sleep(for: .seconds(1))
+            during = if case .available = model.updates.state { 0 } else { 1 }
+            model.session.lock()
+        }
+        report("with face unlock ready, it waits until the session ends", during == 0 && after == 1 ? [] : ["during: \(during), after: \(after)"])
     }
 
     private static func expect(

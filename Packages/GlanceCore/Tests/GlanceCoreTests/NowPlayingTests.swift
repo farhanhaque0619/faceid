@@ -126,6 +126,7 @@ private func source(_ id: String, playing: Bool = false, title: String = "Song",
 
     @Test func thePlayerIsInTheMiddleAndOpensFirst() {
         var a = ready()
+        a.showsTimerPage = false
         #expect(a.pages == [.overview, .controls])
         play(&a, glance(), at: 0)
         #expect(a.pages == [.overview, .nowPlaying, .controls])
@@ -155,6 +156,7 @@ private func source(_ id: String, playing: Bool = false, title: String = "Song",
 
     @Test func thePlayerPageGoesWithTheMusic() {
         var a = ready()
+        a.showsTimerPage = false
         play(&a, glance(), at: 0)
         a.open()
         play(&a, nil, at: 1)

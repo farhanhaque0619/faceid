@@ -62,7 +62,7 @@ enum Snapshots {
             let navigation = SettingsNavigation()
             navigation.section = section
             let view = SettingsView(model: model, navigation: navigation, openFaceLab: {}, onErased: {})
-            try await save(view, "settings-\(section.rawValue)-on", to: output, size: CGSize(width: 780, height: section == .levels ? 1500 : 1000))
+            try await save(view, "settings-\(section.rawValue)-on", to: output, size: CGSize(width: 780, height: section == .levels ? 1500 : section == .battery ? 1150 : 1350))
         }
         model.settings.values.island.isOn = false
         await model.updates.check()
@@ -72,6 +72,7 @@ enum Snapshots {
             SettingsView(model: model, navigation: about, openFaceLab: {}, onErased: {}), "settings-about-update", to: output, size: CGSize(width: 780, height: 900)
         )
         try await save(PasswordSheet(model: model), "password", to: output)
+        try await save(UpdateQuestion(model: model, onDone: {}), "update-question", to: output)
         try await save(FaceLabView(lab: FaceLabController(model: model)), "face-lab", to: output)
         try saveMenuBarIcons(to: output.appending(path: "menu-bar.png"))
     }

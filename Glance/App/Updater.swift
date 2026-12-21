@@ -7,6 +7,7 @@ import GlanceCore
 /// A check downloads one small file. The request carries no identifier, no cookies
 /// and no data. Nothing is installed until you press the button, and then only what
 /// the publisher signed. If any step fails, the version you have stays as it is.
+/// Only if you turned on automatic updates, `AppModel` presses the button for you.
 @Observable
 final class Updater {
     enum State: Equatable {
@@ -19,7 +20,15 @@ final class Updater {
         case failed(String, page: URL?)
     }
 
-    private(set) var state = State.idle
+    private(set) var state = State.idle {
+        didSet {
+            guard state != oldValue, case .available = state else { return }
+            foundAt = Date()
+            onFound?()
+        }
+    }
+    @ObservationIgnored var onFound: (() -> Void)?
+    @ObservationIgnored private(set) var foundAt: Date?
     static let lastCheckKey = "lastUpdateCheck"
     @ObservationIgnored private var lastCheck: Date?
     /// Replacing and reopening the app at the lock screen would leave the Mac without

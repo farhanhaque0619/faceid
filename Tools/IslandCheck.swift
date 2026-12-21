@@ -3,7 +3,9 @@
 // waiting costs. Reads the Mac's levels and changes none. Run by scripts/island-check.sh.
 import AppKit
 import GlanceCore
+import IOKit.pwr_mgt
 import os
+import SwiftUI
 
 @main
 enum IslandCheck {
@@ -60,6 +62,8 @@ enum IslandCheck {
 
         checkSwipes()
         await checkDevices()
+        await checkSwitches()
+        await checkPlayers(defaults, screen)
 
         print("Other notch apps")
         let running = NSWorkspace.shared.runningApplications.first { NotchRivals.known.contains($0.bundleIdentifier ?? "") }
@@ -117,7 +121,11 @@ enum IslandCheck {
 
         // While System Settings is open, the permission is checked once a second.
         print("Waiting\(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences").isEmpty ? "" : ", with System Settings open")")
+        // The first look at the devices loads a few frameworks. What counts is what goes on after that.
+        let first = usage()
+        await nap(8)
         let before = usage()
+        print(String(format: "        settling down: %.0f ms of work in 8 s", (before.cpu - first.cpu) * 1000))
         await nap(20)
         let after = usage()
         print(String(format: "        20 s: %.4f%% of one core, %d wakeups", (after.cpu - before.cpu) / 20 * 100, after.wakeups - before.wakeups))
@@ -200,6 +208,94 @@ enum IslandCheck {
         await nap(0.3)
         reader.stop()
         check("opening and closing quickly is fine", true)
+    }
+
+    private static func assertions() -> [String] {
+        var all: Unmanaged<CFDictionary>?
+        guard IOPMCopyAssertionsByProcess(&all) == kIOReturnSuccess, let list = all?.takeRetainedValue() as? [NSNumber: [[String: Any]]] else { return [] }
+        return list[NSNumber(value: getpid())]?.compactMap { $0["AssertType"] as? String } ?? []
+    }
+
+    private static func checkSwitches() async {
+        print("Keep awake and microphone")
+        let awake = KeepAwake()
+        awake.set(true)
+        check("on, the display stays on", assertions().contains("PreventUserIdleDisplaySleep"), "\(assertions())")
+        awake.setLocked(true)
+        check("locked, only the Mac stays awake", assertions() == ["PreventUserIdleSystemSleep"], "\(assertions())")
+        awake.setLocked(false)
+        awake.batteryChanged(percentage: 50, isPluggedIn: false)
+        check("a half full battery is no reason to stop", awake.isOn)
+        awake.batteryChanged(percentage: 10, isPluggedIn: false)
+        check("a nearly empty one is, and nothing is left behind", !awake.isOn && assertions().isEmpty)
+        // Muting is left to you: someone may be listening.
+        let microphone = Microphone()
+        print("        microphone: \(microphone.isMuted.map { $0 ? "muted, can be changed" : "on, can be changed" } ?? "none that can be muted")")
+        microphone.restore()
+    }
+
+    private static func checkPlayers(_ defaults: UserDefaults, _ screen: NSScreen) async {
+        print("The players outside the notch")
+        let settings = SettingsStore(defaults: defaults), notch = NotchController(settings: settings), bridge = MediaBridge(library: nil), media = MediaService(settings: settings, notch: notch, bridge: bridge)
+        func song(_ isPlaying: Bool) -> MediaSource { MediaSource(id: "check:1", bundleID: "com.apple.Music", name: "Music", isPlaying: isPlaying, title: "First Light", artist: "The Placeholders", duration: 216, elapsed: 61, timestamp: Date().timeIntervalSince1970) }
+        // Below the desktop picture, so that nobody sees it.
+        let full = FullScreenPlayer(media: media, level: NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1), activates: false)
+        var covered: CGDirectDisplayID?
+        full.onChange = { covered = $0 }
+        full.open(on: screen)
+        check("without music there is no full-screen player", !full.isOpen)
+        bridge.onSources?([song(true)], nil)
+        full.open(on: screen)
+        await nap(0.5)
+        let window = NSApp.windows.first { $0.isVisible && $0.frame == screen.frame }
+        check("with music it covers the whole display", full.isOpen && window != nil && covered == screen.displayID)
+        func press(_ code: UInt16) { if let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) { window?.keyDown(with: key) } }
+        press(124)
+        check("the arrow keys skip", media.direction == 1 && full.isOpen)
+        press(123)
+        check("both ways", media.direction == -1)
+        press(53)
+        await nap(0.5)
+        check("Escape closes it and nothing is left", !full.isOpen && window?.isVisible == false && covered == nil)
+        full.open(on: screen)
+        media.onPublish = { full.update() }
+        bridge.onSources?([], nil)
+        await nap(0.5)
+        check("so does the end of the music", !full.isOpen)
+
+        // The lock screen's card. This Mac isn't locked, so it never goes into the lock screen's space here.
+        let card = LockScreenPlayer(media: media, settings: settings, notch: notch)
+        bridge.onSources?([song(true)], nil)
+        card.update()
+        check("unlocked, there is no card", windows().isEmpty)
+        let size = CGSize(width: LockScreenPlayer.card.width + 2 * LockScreenPlayer.margin, height: LockScreenPlayer.card.height + 2 * LockScreenPlayer.margin)
+        for (name, frame) in [("this display", screen.frame), ("a small one", CGRect(x: 0, y: 0, width: 1280, height: 800)), ("one above the main one", CGRect(x: -300, y: 1169, width: 2560, height: 1440))] {
+            let range = IslandPreferences.Media.heightRange
+            let spots = [range.lowerBound, IslandPreferences.Media().lockScreenHeight, range.upperBound].map { CGRect(origin: LockScreenPlayer.origin(in: frame, height: $0, size: size), size: size).insetBy(dx: LockScreenPlayer.margin, dy: LockScreenPlayer.margin) }
+            // macOS puts the name and password field in the lowest part of the screen, and the clock at the top.
+            let login = CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height * 0.1), island = CGRect(x: frame.midX - 320, y: frame.maxY - 190, width: 640, height: 190)
+            check("on \(name), it can't reach the password field or the notch", spots.allSatisfy { frame.contains($0) && !$0.intersects(login) && !$0.intersects(island) })
+        }
+        let panel = OverlayPanel(size: size, level: 0, content: NSHostingView(rootView: LockScreenCard(media: media)), isInteractive: true)
+        check("its window can't take the keyboard", !panel.canBecomeKey && !panel.canBecomeMain && !panel.isKeyWindow)
+
+        print("Right-click")
+        settings.values.island.isOn = true
+        settings.values.island.hidesInFullScreen = false
+        notch.actions = { [NSMenuItem(title: "Full Screen Player", action: nil, keyEquivalent: "")] }
+        notch.update(isSuspended: false)
+        await nap(0.3)
+        if let island = windows().first?.contentView as? IslandView, let event = NSEvent.mouseEvent(with: .rightMouseDown, location: CGPoint(x: 320, y: 200), modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+            island.menu.map { $0.delegate?.menuNeedsUpdate?($0) }
+            check("the closed notch has the menu", island.menu?.items.contains { $0.title == "Full Screen Player" } == true)
+            island.onClick?()
+            await nap(0.6)
+            let under = island.hitTest(CGPoint(x: 320, y: 120))
+            check("so does the opened one", under !== island && under?.menu(for: event) === island.menu, "\(under.map { String(describing: type(of: $0)).prefix(40) } ?? "nothing")")
+        } else { check("the island has a window", false) }
+        settings.values.island.isOn = false
+        notch.update(isSuspended: false)
+        await nap(1)
     }
 
     private static func windows() -> [NSWindow] { NSApp.windows.filter { $0 is OverlayPanel && $0.isVisible } }

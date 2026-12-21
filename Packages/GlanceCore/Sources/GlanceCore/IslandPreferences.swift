@@ -59,6 +59,11 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
         public var showsDevices = true
         /// An iPhone or cellular iPad nearby.
         public var showsPhones = true
+        public var warnsForDevices = true
+        /// AirPods, headphones and speakers that connect over Bluetooth.
+        public var announcesConnections = true
+        /// Headphones that Glance has a 3D model of.
+        public var showsModels = true
         public init() {}
         public init(from decoder: any Decoder) throws {
             self.init()
@@ -71,11 +76,14 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
             c.read(.playsSound, &playsSound)
             c.read(.showsDevices, &showsDevices)
             c.read(.showsPhones, &showsPhones)
+            c.read(.warnsForDevices, &warnsForDevices)
+            c.read(.announcesConnections, &announcesConnections)
+            c.read(.showsModels, &showsModels)
         }
     }
 
     public struct Media: Codable, Sendable, Equatable {
-        public static let lingerRange = 0.0...30.0, peekRange = 1.0...6.0
+        public static let lingerRange = 0.0...30.0, peekRange = 1.0...6.0, heightRange = 0.35...0.8
         public enum Wave: String, Codable, CaseIterable, Sendable {
             case cover, white
             public var title: String { self == .cover ? "Cover colors" : "White" }
@@ -88,6 +96,12 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
         public var peeks = true
         public var peekDuration = 2.5
         public var wave = Wave.cover
+        public var leftButton = PlayerOption.shuffle
+        /// The progress bar.
+        public var bar = Wave.white
+        public var showsOnLockScreen = true
+        /// Where the lock screen's player is, from the top (0) to the bottom (1).
+        public var lockScreenHeight = 0.68
         public init() {}
         public init(from decoder: any Decoder) throws {
             self.init()
@@ -99,6 +113,10 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
             c.read(.peeks, &peeks)
             c.read(.peekDuration, &peekDuration, in: Self.peekRange)
             c.read(.wave, &wave)
+            c.read(.bar, &bar)
+            c.read(.leftButton, &leftButton)
+            c.read(.showsOnLockScreen, &showsOnLockScreen)
+            c.read(.lockScreenHeight, &lockScreenHeight, in: Self.heightRange)
         }
     }
 
@@ -124,6 +142,7 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
     public var heightAdjustment = 0.0
     public var overshoots = true
     public var showsOutputDevice = true
+    public var showsTimerPage = true
     public var sound = Level()
     public var display = Level()
     public var keyboard = Level()
@@ -153,6 +172,7 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
         c.read(.heightAdjustment, &heightAdjustment, in: Self.adjustmentRange)
         c.read(.overshoots, &overshoots)
         c.read(.showsOutputDevice, &showsOutputDevice)
+        c.read(.showsTimerPage, &showsTimerPage)
         c.read(.sound, &sound)
         c.read(.display, &display)
         c.read(.keyboard, &keyboard)

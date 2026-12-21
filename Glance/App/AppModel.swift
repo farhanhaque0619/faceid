@@ -26,6 +26,10 @@ final class AppModel {
     @ObservationIgnored private let directory: URL
     @ObservationIgnored var onStatusChange: (() -> Void)?
     @ObservationIgnored var onNeedsPassword: (() -> Void)?
+    /// Glance was updated by hand: ask once whether it should do that itself.
+    @ObservationIgnored var onAskAboutUpdates: (() -> Void)?
+    @ObservationIgnored private let defaults: UserDefaults
+    static let lastVersionKey = "lastVersion"
     @ObservationIgnored private var wrongPasswords: [TimeInterval] = []
     @ObservationIgnored private var resumeTimer: Task<Void, Never>?
 
@@ -51,6 +55,7 @@ final class AppModel {
         authenticate: @escaping SessionManager.Authenticator = SessionManager.askOwner
     ) {
         self.directory = directory
+        self.defaults = defaults
         self.updates = updates
         settings = SettingsStore(defaults: defaults)
         history = HistoryStore(directory: directory)
@@ -78,6 +83,7 @@ final class AppModel {
             self?.identities.reload()
             self?.coordinator.settingsChanged()
             self?.statusChanged()
+            self?.updateIfGood()
         }
         settings.onChange = { [weak self] old, new in self?.settingsChanged(from: old, to: new) }
         places.onChange = { [weak self] in self?.coordinator.placesChanged() }
@@ -97,11 +103,17 @@ final class AppModel {
             self?.edgeLight.setOnLockScreen(locked)
             if !locked {
                 self?.permissions.refresh()
-                self?.updates.checkIfDue(enabled: self?.settings.values.checkForUpdates ?? false)
+                self?.checkForUpdateIfDue()
+                Task { [weak self] in
+                    // Not in the first moment, while the unlock itself is still being judged.
+                    try? await Task.sleep(for: .seconds(10))
+                    self?.updateIfGood(hasJustUnlocked: true)
+                }
             }
             self?.statusChanged()
         }
         updates.isScreenLocked = { [weak self] in self?.coordinator.isLocked ?? false }
+        updates.onFound = { [weak self] in self?.updateIfGood() }
         coordinator.onPasswordRejected = { [weak self] in self?.onNeedsPassword?() }
     }
 
@@ -110,7 +122,8 @@ final class AppModel {
         coordinator.start()
         schedulePauseEnd()
         island.update()
-        updates.checkIfDue(enabled: settings.values.checkForUpdates)
+        greetAfterUpdate()
+        checkForUpdateIfDue()
         guard settings.values.onboardingComplete else { return }
         Task {
             // Loaded ahead of time so the first scan doesn't wait for it.
@@ -119,11 +132,47 @@ final class AppModel {
         if settings.values.authorizeAtLaunch { authorize() }
     }
 
+    // MARK: Updates
+
+    private func checkForUpdateIfDue() { updates.checkIfDue(enabled: settings.values.checkForUpdates || settings.values.updatesAutomatically) }
+
+    /// Installs a waiting update by itself, if you want that and nothing is in the way.
+    private func updateIfGood(hasJustUnlocked: Bool = false) {
+        guard settings.values.updatesAutomatically, case .available = updates.state else { return }
+        let hasWindow = NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) }
+        guard UpdateMoment.isGood(
+            isLocked: coordinator.isLocked, hasSession: session.isAuthorized, isBusy: session.isAuthorizing || coordinator.isTesting || island.isBusy || hasWindow,
+            hasJustUnlocked: hasJustUnlocked, waited: updates.foundAt.map { Date().timeIntervalSince($0) } ?? 0
+        ) else { return }
+        Task { await updates.install() }
+    }
+
+    /// After an update: says so in the notch, and asks once about doing it automatically.
+    private func greetAfterUpdate() {
+        let last = defaults.string(forKey: Self.lastVersionKey), now = updates.version
+        guard last != now else { return }
+        defaults.set(now, forKey: Self.lastVersionKey)
+        // Versions before 1.5 didn't write this down.
+        guard settings.values.onboardingComplete else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            notch.post(IslandNotice(kind: .update, title: "Glance Updated", detail: now, symbol: "checkmark.circle.fill", tint: .green), for: 4)
+            guard updates.isAvailable, !settings.values.updatesAutomatically, !settings.values.wasAskedAboutUpdates else { return }
+            // One question at a time.
+            for _ in 0..<120 where session.isAuthorizing || coordinator.isLocked { try? await Task.sleep(for: .seconds(1)) }
+            if !session.isAuthorizing, !coordinator.isLocked { onAskAboutUpdates?() }
+        }
+    }
+
     private func settingsChanged(from old: Preferences, to new: Preferences) {
         coordinator.settingsChanged()
         if old.appearance != new.appearance { applyAppearance() }
         if old.placesEnabled != new.placesEnabled || old.places != new.places { places.configure() }
         if old.pause != new.pause { schedulePauseEnd() }
+        if !old.updatesAutomatically, new.updatesAutomatically {
+            checkForUpdateIfDue()
+            updateIfGood()
+        }
         if old.showNotch, !new.showNotch { notch.show(.hidden) }
         if old.island != new.island || old.notchStyle != new.notchStyle || old.notchSize != new.notchSize { island.update() }
         statusChanged()
@@ -215,9 +264,11 @@ final class AppModel {
     func eraseEverything() {
         do { try session.eraseEverything() } catch { alert = "Some data couldn't be removed. \(error.localizedDescription)" }
         history.clear()
+        island.timer.cancel()
         settings.reset()
         identities.reload()
         UserDefaults.standard.removeObject(forKey: Updater.lastCheckKey)
+        UserDefaults.standard.removeObject(forKey: Self.lastVersionKey)
         try? FileManager.default.removeItem(at: directory)
         statusChanged()
     }

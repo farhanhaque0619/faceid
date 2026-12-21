@@ -122,6 +122,7 @@ import Testing
 
     @Test func pagesHaveTwoEndsAndAreRemembered() {
         var a = ready()
+        a.showsTimerPage = false
         a.turnPage(by: 1)
         #expect(a.scene(at: 0) == .idle, "nothing to turn while closed")
         a.open()

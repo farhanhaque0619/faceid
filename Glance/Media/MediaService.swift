@@ -5,6 +5,8 @@ import GlanceCore
 struct MediaCover: Equatable {
     var name: String
     var image: CGImage
+    /// For the closed notch, where the whole picture would only cost memory and look rough.
+    var small: CGImage
     var color: CGColor
 
     static func == (a: MediaCover, b: MediaCover) -> Bool { a.name == b.name }
@@ -12,7 +14,18 @@ struct MediaCover: Equatable {
     init(name: String, image: CGImage) {
         self.name = name
         self.image = image
-        color = Self.accent(of: image)
+        small = Self.shrunk(image) ?? image
+        color = Self.accent(of: small)
+    }
+
+    private static func shrunk(_ image: CGImage) -> CGImage? {
+        let side = 96
+        guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.interpolationQuality = .high
+        // Fills the square, as the notch does with covers that aren't one.
+        let scale = CGFloat(side) / CGFloat(min(image.width, image.height)), width = CGFloat(image.width) * scale, height = CGFloat(image.height) * scale
+        context.draw(image, in: CGRect(x: (CGFloat(side) - width) / 2, y: (CGFloat(side) - height) / 2, width: width, height: height))
+        return context.makeImage()
     }
 
     /// The strongest color of a tiny copy, made light enough to read on black.
@@ -67,8 +80,15 @@ final class MediaService {
         notch.pages.media = self
     }
 
+    /// After every change, for the players outside the notch.
+    @ObservationIgnored var onPublish: (() -> Void)?
+    /// Playing, or paused a short while ago.
+    var isFresh: Bool { picker.isFresh(at: MonotonicClock.now()) }
+
     private var options: IslandPreferences.Media { settings.values.island.media }
     var wave: IslandPreferences.Media.Wave { options.wave }
+    /// For the progress bar.
+    var barColor: CGColor { options.bar == .white ? .white : cover?.color ?? .white }
 
     /// `wanted`: the island is on and has the notch.
     func update(wanted: Bool) {
@@ -87,7 +107,7 @@ final class MediaService {
 
     private func received(_ cover: MediaCover) {
         // A few songs back is enough for going to the previous one.
-        if covers.count > 12 { covers = covers.filter { name, _ in picker.sources.contains { $0.artwork == name } } }
+        if covers.count > 6 { covers = covers.filter { name, _ in picker.sources.contains { $0.artwork == name } } }
         covers[cover.name] = cover
         publish()
     }
@@ -96,13 +116,17 @@ final class MediaService {
     func publish() {
         let source = picker.current, now = MonotonicClock.now()
         if sources != picker.sources { sources = picker.sources }
+        let isNewSong = current?.title != source?.title || current?.id != source?.id
         if current != source { current = source }
+        // A favorite belongs to one song.
+        if isNewSong, option == .favorite { readOption() }
         // While a new cover is on its way, the old one of the same app stays.
         let found = source?.artwork.flatMap { covers[$0] }
         if source?.artwork == nil || found != nil { if cover != found { cover = found } }
         var glance = source.map(MediaGlance.init)
         glance?.artwork = cover?.name
         notch.update(media: glance, cover: cover, opensFirst: picker.isFresh(at: now))
+        onPublish?()
     }
 
     // MARK: Commands
@@ -129,39 +153,71 @@ final class MediaService {
         self.current?.timestamp = Date().timeIntervalSince1970
     }
 
-    /// How shuffling works with the current app, if it does at all.
-    private enum Shuffling { case direct, toggle, script(PlayerScript) }
-    private var shuffling: Shuffling? {
+    /// A swipe, an arrow key: the button answers as if it had been pressed.
+    private(set) var nextPresses = 0
+    private(set) var previousPresses = 0
+    func skip(forward: Bool) {
+        if forward { nextPresses += 1 } else { previousPresses += 1 }
+        send(forward ? .next : .previous)
+    }
+
+    // MARK: The left button
+
+    var option: PlayerOption { options.leftButton }
+
+    /// How that works with the current app, if it does at all.
+    private enum Route { case direct, step(MediaCommand), script(PlayerScript) }
+    private var route: Route? {
         guard let current else { return nil }
         // Asked by name: an app that says nothing about its commands wouldn't do this either.
-        if current.commands?.contains(MediaCommand.setShuffle.rawValue) == true { return .direct }
-        if current.commands?.contains(MediaCommand.toggleShuffle.rawValue) == true { return .toggle }
-        return PlayerScript(bundleID: current.bundleID).map(Shuffling.script)
+        func takes(_ command: MediaCommand) -> Bool { current.commands?.contains(command.rawValue) == true }
+        switch option {
+        case .shuffle: if takes(.setShuffle) { return .direct } else if takes(.toggleShuffle) { return .step(.toggleShuffle) }
+        case .repeats: if takes(.setRepeat) { return .direct } else if takes(.toggleRepeat) { return .step(.toggleRepeat) }
+        case .favorite: if takes(.like) { return .direct }
+        }
+        return PlayerScript(bundleID: current.bundleID, option: option).map(Route.script)
     }
-    var canShuffle: Bool { shuffling != nil }
-    /// From the app itself, or from its script.
-    var shuffles: Bool { current?.shuffles ?? scriptedShuffle ?? false }
-    private var scriptedShuffle: Bool?
+    var hasOption: Bool { route != nil }
 
-    func toggleShuffle() {
-        guard let current, let shuffling else { return }
-        switch shuffling {
-        case .direct: bridge.setShuffle(!shuffles, in: current.id)
-        case .toggle: bridge.send(.toggleShuffle, to: current.id)
-        case .script(let script): Task { if let now = await script.toggleShuffle() { scriptedShuffle = now } }
+    /// From the app itself, or from its script.
+    var optionState: PlayerOption.State {
+        let told: PlayerOption.State? = switch option {
+        case .shuffle: current?.shuffles.map { $0 ? .on : .off }
+        case .repeats: current?.repeatMode.map { $0 == 3 ? .on : $0 == 2 ? .one : .off }
+        case .favorite: current?.isLiked.map { $0 ? .on : .off }
+        }
+        return told ?? scripted ?? .off
+    }
+    private var scripted: PlayerOption.State?
+
+    func pressOption() {
+        guard let current, let route else { return }
+        switch route {
+        case .direct:
+            switch option {
+            case .shuffle: bridge.setShuffle(optionState == .off, in: current.id)
+            case .repeats: bridge.setRepeat(PlayerOption.nextRepeat(after: current.repeatMode ?? 1), in: current.id)
+            case .favorite:
+                bridge.setLiked(optionState == .off, in: current.id)
+                // Not every app reports back.
+                if current.isLiked == nil { scripted = optionState == .off ? .on : .off }
+            }
+        case .step(let command): bridge.send(command, to: current.id)
+        case .script(let script): Task { if let now = await script.press() { scripted = now } }
         }
     }
 
     /// Only if you have allowed it before. Opening the notch must never bring up a question.
-    private func readShuffle() {
-        guard case .script(let script)? = shuffling else { return scriptedShuffle = nil }
-        Task { scriptedShuffle = await script.shuffles() }
+    private func readOption() {
+        guard case .script(let script)? = route else { return scripted = nil }
+        Task { scripted = await script.state() }
     }
 
     /// The island is about to open.
     func prepare() {
         publish()
-        readShuffle()
+        readOption()
     }
 
     func openApp() {

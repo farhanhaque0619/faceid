@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var settingsWindow = HostedWindow(title: "Glance Settings", isResizable: true)
     private lazy var labWindow = HostedWindow(title: "Face Lab")
     private lazy var passwordWindow = HostedWindow(title: "Glance")
+    private lazy var updateWindow = HostedWindow(title: "Glance")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // A second copy would also react to the lock screen and could type twice.
@@ -33,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.statusItem = statusItem
         model.onStatusChange = { [weak statusItem] in statusItem?.refresh() }
         model.onNeedsPassword = { [weak self] in self?.showPassword() }
+        model.onAskAboutUpdates = { [weak self] in self?.askAboutUpdates() }
         statusItem.onOpenSettings = { [weak self] in self?.showSettings($0) }
         model.notch.onOpenSettings = { [weak self] in self?.showSettings(.island) }
         statusItem.onOpenSetup = { [weak self] in self?.showSetup() }
@@ -49,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        model?.island.shutDown()
         model?.coordinator.scanner.cancel()
         model?.session.lock()
     }
@@ -82,6 +85,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         passwordWindow.show {
             PasswordPrompt(model: model, onDone: { [weak self] in self?.passwordWindow.close() })
         }
+    }
+
+    private func askAboutUpdates() {
+        guard let model else { return }
+        updateWindow.show { UpdateQuestion(model: model, onDone: { [weak self] in self?.updateWindow.close() }) }
     }
 
     /// A menu bar app shows no main menu, but Copy, Paste and Close still work through it.
@@ -134,6 +142,33 @@ private struct PasswordPrompt: View {
         }
         .padding(28)
         .frame(width: 440)
+    }
+}
+
+/// Asked once, after the first update that was installed by hand.
+struct UpdateQuestion: View {
+    let model: AppModel, onDone: () -> Void
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 64, height: 64).accessibilityHidden(true)
+            Heading("Glance is now \(model.updates.version)", "Should it stay up to date by itself? Glance then asks GitHub once a day for a new version, checks its signature and installs it when that doesn\u{2019}t interrupt you. Nothing about you or this Mac is sent.")
+            HStack {
+                Button("Not Now") { answer(false) }.keyboardShortcut(.cancelAction)
+                Button("Update Automatically") { answer(true) }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            }
+            .controlSize(.large)
+            Text("You can change this in Settings under About.").font(.callout).foregroundStyle(.secondary)
+        }
+        .padding(28)
+        .frame(width: 460)
+    }
+
+    private func answer(_ yes: Bool) {
+        // Closed first: an open window would hold an update back.
+        onDone()
+        model.settings.values.wasAskedAboutUpdates = true
+        if yes { model.settings.values.updatesAutomatically = true }
     }
 }
 

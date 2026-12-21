@@ -41,6 +41,8 @@ enum StandInPlayer {
         on(center.nextTrackCommand, "next") { _ in go(1) }
         on(center.previousTrackCommand, "previous") { _ in go(-1) }
         on(center.changeShuffleModeCommand, "shuffle") { _ in shuffles.toggle() }
+        on(center.changeRepeatModeCommand, "repeat") { note("repeat \(($0 as? MPChangeRepeatModeCommandEvent)?.repeatType.rawValue ?? -1)") }
+        on(center.likeCommand, "like") { _ in }
         on(center.changePlaybackPositionCommand, "seek") { event in
             elapsed = (event as? MPChangePlaybackPositionCommandEvent)?.positionTime ?? 0
             since = Date()

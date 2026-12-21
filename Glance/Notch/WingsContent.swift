@@ -15,6 +15,12 @@ final class WingsContent {
     private let cover = CALayer(), wave = Waveform(count: 5, width: 2.25, gap: 1.75, height: 13)
     private let name = MarqueeLayer(font: .systemFont(ofSize: 12.5, weight: .medium), color: CGColor(gray: 1, alpha: 0.92))
     private var coverName: String?
+    /// Over the cover while the song is paused.
+    private let shade = CALayer()
+    private let ring = RingLayer(width: 3), count = CATextLayer()
+    private let model = CALayer()
+    private var counting: CountdownTimer?
+    private var ticker: Timer?
     private let scale: CGFloat
     private static let barSize = CGSize(width: 76, height: 5)
     private static let font = NSFont.systemFont(ofSize: 13, weight: .semibold)
@@ -22,7 +28,7 @@ final class WingsContent {
 
     init(scale: CGFloat) {
         self.scale = scale
-        for (text, font) in [(label, Self.font), (value, Self.digits)] {
+        for (text, font) in [(label, Self.font), (value, Self.digits), (count, Self.digits)] {
             text.font = font
             text.fontSize = font.pointSize
             text.foregroundColor = CGColor(gray: 1, alpha: 0.95)
@@ -38,6 +44,9 @@ final class WingsContent {
         fill.shadowRadius = 5
         for part in [icon, label, value, track, fill] { layer.addSublayer(part) }
         cover.cornerCurve = .continuous
+        shade.backgroundColor = .black
+        shade.opacity = 0
+        cover.addSublayer(shade)
         cover.masksToBounds = true
         cover.contentsGravity = .resizeAspectFill
         cover.backgroundColor = CGColor(gray: 1, alpha: 0.14)
@@ -48,8 +57,8 @@ final class WingsContent {
         switch scene {
         case .level(let reading): "level.\(reading.kind.rawValue)"
         case .notice(let notice): "notice.\(notice.kind.rawValue)"
-        // The same parts with one line more, so a peek folds away into the resting form.
-        case .media, .peek: "media"
+        // The same parts with one line more or less, so they turn into each other.
+        case .media, .peek, .timer: "media"
         default: ""
         }
     }
@@ -143,8 +152,10 @@ final class WingsContent {
         case .plain: .white
         case .green: .systemGreen
         case .yellow: .systemYellow
+        case .orange: .systemOrange
         case .red: .systemRed
         }
+        if let kind = notice.model, let pictures = DeviceModels.pictures(of: kind) { return show(notice, kind, pictures, tint, anchor: anchor) }
         let titleWidth = Self.width(of: notice.title, Self.font), detail = notice.detail ?? "", detailWidth = detail.isEmpty ? 0 : Self.width(of: detail, Self.digits)
         let middle = measure(left: 16 + titleWidth + 12, right: 12 + (detailWidth > 0 ? detailWidth + 6 : 0) + 28 + 14, anchor: anchor), edge = width / 2
         Springs.set {
@@ -159,37 +170,128 @@ final class WingsContent {
         }
     }
 
+    /// Headphones turning on the left, their battery as a ring on the right.
+    private func show(_ notice: IslandNotice, _ kind: IslandNotice.Model, _ pictures: [CGImage], _ tint: NSColor, anchor: IslandAnchor) {
+        let height = (anchor.hasNotch ? anchor.size.height : 36) - 6, size = CGSize(width: height * DeviceModels.aspect(of: kind), height: height)
+        let detail = notice.detail ?? "", detailWidth = detail.isEmpty ? 0 : Self.width(of: detail, Self.digits), side: CGFloat = 20
+        let middle = measure(left: 8 + size.width + 8, right: 10 + (detail.isEmpty ? 0 : detailWidth + 7 + side) + 11, anchor: anchor), edge = width / 2
+        let isFirst = model.superlayer == nil
+        Springs.set {
+            for part in [track, fill, label, icon] { part.isHidden = true }
+            if isFirst {
+                layer.addSublayer(model)
+                layer.addSublayer(ring.layer)
+            }
+            model.bounds = CGRect(origin: .zero, size: size)
+            model.contentsGravity = .resizeAspect
+            model.position = CGPoint(x: -edge + 8 + size.width / 2, y: middle)
+            value.isHidden = detail.isEmpty
+            value.foregroundColor = CGColor(gray: 1, alpha: 0.95)
+            ring.layer.isHidden = detail.isEmpty
+            ring.resize(to: CGSize(width: side, height: side))
+            ring.layer.position = CGPoint(x: edge - 11 - side / 2, y: middle)
+            place(value, detail, Self.digits, x: edge - 11 - side - 7 - detailWidth, middle: middle)
+        }
+        ring.show(fraction: Double(detail.filter(\.isNumber)).map { $0 / 100 } ?? 0, color: tint.cgColor)
+        guard isFirst, let last = pictures.first else { return }
+        Springs.set { model.contents = last }
+        guard !Springs.reduceMotion else { return }
+        // Fast at first, then slower and slower, until it faces you after three turns.
+        let spin = CAKeyframeAnimation(keyPath: "contents"), count = 150, turns = 3.0
+        spin.values = (0...count).map { i -> CGImage in
+            let t = Double(i) / Double(count), eased = 1 - pow(1 - t, 2.6)
+            return pictures[Int((eased * turns * Double(pictures.count)).rounded()) % pictures.count]
+        }
+        spin.calculationMode = .discrete
+        spin.duration = 2.9
+        spin.preferredFrameRateRange = Springs.frameRate
+        model.add(spin, forKey: "spin")
+        Springs.set { model.setValue(0.3, forKeyPath: "transform.scale") }
+        Springs.move(model, "transform.scale", to: 1, .init(duration: 0.55, bounce: 0.35))
+    }
+
     // MARK: Media
 
-    func show(_ glance: MediaGlance, cover picture: MediaCover?, peeks: Bool, white: Bool, anchor: IslandAnchor, isFirst: Bool) {
+    /// The cover or the timer's ring on the left; the waveform or the time left on the right.
+    func show(_ glance: MediaGlance?, timer: CountdownTimer?, cover picture: MediaCover?, peeks: Bool, white: Bool, anchor: IslandAnchor, isFirst: Bool) {
         kind = "media"
         if isFirst {
             Springs.set {
                 for part in [icon, label, value, track, fill] { part.isHidden = true }
-                for part in [cover, wave.layer, name.layer] { layer.addSublayer(part) }
+                for part in [cover, ring.layer, wave.layer, count, name.layer] { layer.addSublayer(part) }
             }
         }
-        let metrics = WingMetrics(anchor: anchor), resting = anchor.hasNotch ? anchor.size.width + 2 * metrics.wing : 2 * metrics.wing + 48
-        let textWidth = min(name.width(of: glance.line), 340)
+        let metrics = WingMetrics(anchor: anchor), left = timer.map { CountdownTimer.text($0.left(at: Date())) }
+        // Wide enough for the longest time it will show, so it doesn't change every second.
+        let room = left.map { Self.width(of: String($0.map { $0 == ":" ? ":" : "0" }), Self.digits) } ?? 0
+        let wing = max(metrics.wing, metrics.gap + room + metrics.gap + 3), resting = anchor.hasNotch ? anchor.size.width + 2 * wing : 2 * wing + 48
+        let textWidth = min(glance.map { name.width(of: $0.line) } ?? 0, 340)
         width = peeks ? max(resting, (textWidth + 48).rounded()) : resting
-        let middle = metrics.height / 2, center = width / 2 - metrics.gap - metrics.side / 2
+        let middle = metrics.height / 2, center = width / 2 - metrics.gap - metrics.side / 2, end = width / 2 - metrics.gap - 1
         Springs.set {
             cover.bounds = CGRect(x: 0, y: 0, width: metrics.side, height: metrics.side)
             cover.cornerRadius = metrics.radius
+            shade.frame = cover.bounds
+            ring.resize(to: CGSize(width: metrics.side - 3, height: metrics.side - 3))
         }
-        let places: [(CALayer, CGPoint)] = [(cover, CGPoint(x: -center, y: middle)), (wave.layer, CGPoint(x: center, y: middle))]
+        let places: [(CALayer, CGPoint)] = [
+            (cover, CGPoint(x: -center, y: middle)), (ring.layer, CGPoint(x: -center, y: middle)), (wave.layer, CGPoint(x: center, y: middle)),
+            (count, CGPoint(x: end - room / 2, y: middle)),
+        ]
         for (part, place) in places {
             if isFirst { Springs.set { part.position = place } } else { Springs.move(part, positionTo: place, peeks ? .open : .close) }
         }
-        if peeks {
+        if peeks, let glance {
             name.show(glance.line, width: width - 40, centered: true, scale: scale)
             Springs.set { name.layer.position = CGPoint(x: 0, y: (anchor.hasNotch ? anchor.size.height : 32) + IslandLayout.peekHeight / 2 - 4) }
         }
         Springs.move(name.layer, "opacity", to: peeks ? 1 : 0, .content)
         wave.setColor(white ? .white : picture?.color ?? .white)
-        wave.setPlaying(glance.isPlaying)
-        Springs.move(cover, "opacity", to: glance.isPlaying ? 1 : 0.55, .content)
-        setCover(picture, flips: !isFirst)
+        wave.setPlaying(glance?.isPlaying ?? false)
+        let isCounting = timer != nil
+        for (part, opacity) in [(cover, glance == nil ? 0 : 1), (ring.layer, glance == nil ? 1 : 0), (wave.layer, isCounting ? 0 : 1), (count, isCounting ? 1 : 0)] as [(CALayer, CGFloat)] {
+            if isFirst { Springs.set { part.opacity = Float(opacity) } } else { Springs.move(part, "opacity", to: opacity, .content) }
+        }
+        let rests = glance?.isPlaying == false
+        for (part, path, value) in [(cover, "transform.scale", rests ? Resting.scale : 1), (shade, "opacity", rests ? Resting.shade : 0)] as [(CALayer, String, CGFloat)] {
+            if isFirst { Springs.set { part.setValue(value, forKeyPath: path) } } else { Springs.move(part, path, to: value, .pop) }
+        }
+        if glance != nil { setCover(picture, flips: !isFirst) }
+        if let timer { ring.show(timer) }
+        follow(timer)
+    }
+
+    /// Changes the text when a second is over. Nothing runs without a running timer.
+    private func follow(_ timer: CountdownTimer?) {
+        guard timer != counting || (timer?.end != nil && ticker == nil) else { return }
+        counting = timer
+        ticker?.invalidate()
+        ticker = nil
+        guard let timer else { return }
+        write(timer)
+        guard let end = timer.end else { return }
+        let next = end.timeIntervalSinceNow.truncatingRemainder(dividingBy: 1) + 0.01
+        let new = Timer(fire: Date().addingTimeInterval(max(next, 0.01)), interval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { if let self, let timer = self.counting { self.write(timer) } }
+        }
+        new.tolerance = 0.03
+        RunLoop.main.add(new, forMode: .common)
+        ticker = new
+    }
+
+    private func write(_ timer: CountdownTimer) {
+        let text = CountdownTimer.text(timer.left(at: Date()))
+        Springs.set {
+            count.string = text
+            count.foregroundColor = NSColor.systemOrange.withAlphaComponent(timer.end == nil ? 0.55 : 1).cgColor
+            count.bounds = CGRect(x: 0, y: 0, width: Self.width(of: text, Self.digits) + 2, height: ceil(Self.digits.ascender - Self.digits.descender))
+        }
+    }
+
+    /// It is on its way out.
+    func stop() {
+        ticker?.invalidate()
+        ticker = nil
     }
 
     /// The player opens: the small cover grows into the big one's place while that fades in.
@@ -207,7 +309,7 @@ final class WingsContent {
     private func setCover(_ picture: MediaCover?, flips: Bool) {
         guard picture?.name != coverName || cover.contents == nil else { return }
         coverName = picture?.name
-        let image: CGImage? = picture?.image
+        let image: CGImage? = picture?.small
         let placeholder = Symbols.image("music.note", size: 12, color: .white, variable: nil, scale: scale)
         Springs.set {
             cover.contents = image ?? placeholder?.picture

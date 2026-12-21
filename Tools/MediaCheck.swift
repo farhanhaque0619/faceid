@@ -36,7 +36,10 @@ enum MediaCheck {
         return condition()
     }
 
-    private static func order(_ player: String, _ order: String) {
+    /// Not sooner than a person could. macOS settles on a player a moment after it starts,
+    /// later on battery, and starting and stopping within that moment confuses it.
+    private static func order(_ player: String, _ order: String) async {
+        try? await Task.sleep(for: .milliseconds(600))
         DistributedNotificationCenter.default().postNotificationName(.init("dev.glance.standin.Player \(player)"), object: nil, userInfo: ["order": order], deliverImmediately: true)
     }
 
@@ -63,6 +66,22 @@ enum MediaCheck {
         var active = ""
         observer.onSources = { _, id in active = id ?? "" }
         observer.start()
+        // Real apps are none of this check's business. It never sees them, so no command can
+        // reach one, and it ends as soon as one of them plays something.
+        func leaveRealAppsAlone() {
+            let receive = bridge.onSources
+            bridge.onSources = { sources, id in
+                if let real = sources.first(where: { $0.isPlaying && !$0.bundleID.hasPrefix("dev.glance.standin.") }) {
+                    print("Stopped: \(real.name) is playing. Run this when you aren't listening to anything.")
+                    for player in ["A", "B"] {
+                        DistributedNotificationCenter.default().postNotificationName(.init("dev.glance.standin.Player \(player)"), object: nil, userInfo: ["order": "quit"], deliverImmediately: true)
+                    }
+                    exit(2)
+                }
+                receive?(sources.filter { $0.bundleID.hasPrefix("dev.glance.standin.") }, id)
+            }
+        }
+        leaveRealAppsAlone()
         media.update(wanted: true)
         func shows(_ player: String, playing: Bool? = nil, title: String? = nil) -> Bool {
             guard let now = media.current, now.bundleID == "dev.glance.standin.\(player)" else { return false }
@@ -71,24 +90,24 @@ enum MediaCheck {
 
         print("Noticing")
         check("finds both players", await until { Set(media.sources.map(\.bundleID)).isSuperset(of: ["dev.glance.standin.A", "dev.glance.standin.B"]) }, media.sources.map(\.name).joined(separator: ", "))
-        order("A", "play")
+        await order("A", "play")
         check("A starts and shows", await until { shows("A", playing: true) })
+        await order("B", "play")
         let start = Date()
-        order("B", "play")
         check("B starts and takes over", await until { shows("B", playing: true) }, String(format: "%.2f s", Date().timeIntervalSince(start)))
         check("with its cover", await until { media.cover != nil && media.cover?.name == media.current?.artwork })
-        order("B", "pause")
+        await order("B", "pause")
         check("B stops, back to A, which still plays", await until { shows("A", playing: true) })
         check("the position moves by itself", media.current.map { $0.position(at: Date().timeIntervalSince1970 + 5) - $0.position(at: Date().timeIntervalSince1970) > 4.9 } ?? false)
 
         print("Default source")
         media.makeDefault("dev.glance.standin.B")
         check("choosing B shows it", await until { shows("B") })
-        order("A", "pause")
+        await order("A", "pause")
         _ = await until(1) { media.sources.allSatisfy { !$0.isPlaying || !$0.bundleID.contains("standin") } }
-        order("A", "play")
+        await order("A", "play")
         check("A starts again and shows, default or not", await until { shows("A", playing: true) })
-        order("A", "pause")
+        await order("A", "pause")
         check("A stops, back to the default", await until { shows("B") })
 
         print("Commands")
@@ -100,9 +119,16 @@ enum MediaCheck {
         check("macOS has its own choice back", await until { active.contains("standin.A") }, active)
         media.seek(to: 90)
         check("seeking", await until { log("B").contains("seek to 90") && abs((media.current?.elapsed ?? 0) - 90) < 2 })
-        check("knows what the player accepts", media.canShuffle && media.current?.accepts(.next) == true && media.current?.accepts(.toggleShuffle) == false)
-        media.toggleShuffle()
+        check("knows what the player accepts", media.hasOption && media.current?.accepts(.next) == true && media.current?.accepts(.toggleShuffle) == false)
+        media.pressOption()
         check("shuffle", await until { log("B").contains("shuffle") })
+        settings.values.island.media.leftButton = .repeats
+        media.pressOption()
+        check("repeat", await until { log("B").contains("repeat 2") })
+        settings.values.island.media.leftButton = .favorite
+        media.pressOption()
+        check("favorite", await until { log("B").contains("like") })
+        settings.values.island.media.leftButton = .shuffle
         media.send(.toggle)
         check("play", await until { shows("B", playing: true) })
         before = (log("A").count, log("B").count)
@@ -112,11 +138,11 @@ enum MediaCheck {
         check("pause", await until { shows("B", playing: false) })
 
         print("A helper that is killed")
-        order("A", "play")
+        await order("A", "play")
         _ = await until { active.contains("standin.A") }
-        order("A", "pause")
+        await order("A", "pause")
         _ = await until { shows("B") }
-        order("B", "slow")
+        await order("B", "slow")
         let mine = Set(helpers())
         media.send(.next)
         let isOverriding = await until(2) { defaults.string(forKey: "mediaOverride") != nil }
@@ -125,17 +151,18 @@ enum MediaCheck {
         let victim = mine.first { pid in lineage(pid) == 1 }
         if let victim { kill(victim, SIGKILL) }
         check("nothing shows while it is gone", await until(1) { media.current == nil })
-        order("B", "quick")
+        await order("B", "quick")
         check("it comes back by itself", await until(6) { !media.sources.isEmpty })
         check("and the leftover is cleared", await until { defaults.string(forKey: "mediaOverride") == nil })
-        order("A", "play")
+        await order("A", "play")
         check("macOS switches players as before", await until { active.contains("standin.A") }, active)
-        order("A", "pause")
-        order("B", "play")
-        check("in both directions", await until { active.contains("standin.B") }, active)
+        await order("A", "pause")
+        await order("B", "play")
+        let switched = await until { active.contains("standin.B") }
+        check("in both directions", switched, switched ? active : "\(active), \(media.sources.map { "\($0.bundleID.suffix(9)) \($0.isPlaying ? "plays" : "rests")" }.joined(separator: ", ")), B heard \(log("B").suffix(4).joined(separator: " "))")
 
         print("Cost while something plays")
-        order("B", "play")
+        await order("B", "play")
         _ = await until { shows("B", playing: true) }
         let running = helpers(), helperBefore = running.map(cpu).reduce(0, +), mineBefore = cpu(getpid())
         try? await Task.sleep(for: .seconds(15))
@@ -148,7 +175,7 @@ enum MediaCheck {
         observer.stop()
         check("no helper stays behind", await until { helpers().isEmpty })
         check("nothing shows", media.current == nil)
-        for player in ["A", "B"] { order(player, "quit") }
+        for player in ["A", "B"] { await order(player, "quit") }
         try? await Task.sleep(for: .milliseconds(200))
     }
 

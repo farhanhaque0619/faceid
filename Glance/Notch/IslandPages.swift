@@ -10,6 +10,12 @@ final class IslandPagesModel {
     /// The pages there are now, for the dots.
     var pages = IslandPage.allCases.filter { $0 != .nowPlaying }
     var media: MediaService?
+    var timer: TimerService?
+    var isKeptAwake = false
+    /// `nil` without a microphone that can be muted.
+    var isMicrophoneMuted: Bool?
+    @ObservationIgnored var onKeepAwake: ((Bool) -> Void)?
+    @ObservationIgnored var onMuteMicrophone: ((Bool) -> Void)?
     @ObservationIgnored var showOutputs: (() -> Void)?
     @ObservationIgnored var onSet: ((LevelKind, Double) -> Void)?
     @ObservationIgnored var onTurn: ((IslandPage) -> Void)?
@@ -31,6 +37,7 @@ struct IslandPageView: View {
                 case .overview: OverviewPage(model: model, metrics: metrics)
                 case .nowPlaying: if let media = model.media { NowPlayingPage(media: media, model: model, metrics: metrics) }
                 case .controls: ControlsPage(model: model, metrics: metrics)
+                case .timer: if let timer = model.timer { TimerPage(service: timer, metrics: metrics) }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -61,6 +68,7 @@ extension IslandPage {
         case .overview: "Date and batteries"
         case .nowPlaying: "Now playing"
         case .controls: "Sound and brightness"
+        case .timer: "Timer"
         }
     }
 }
@@ -120,11 +128,21 @@ private struct CalendarLeaf: View {
     }
 }
 
+extension Color {
+    static func battery(_ percentage: Int) -> Color {
+        switch IslandNotice.Tint.battery(percentage) {
+        case .green: .green
+        case .yellow: .yellow
+        default: .red
+        }
+    }
+}
+
 private struct BatteryRing: View {
     let battery: BatteryWatch.State
 
     var body: some View {
-        let color: Color = battery.isPluggedIn ? .green : battery.percentage <= 20 ? .red : .white
+        let color = Color.battery(battery.percentage)
         ZStack {
             Ring(value: battery.percentage, color: color, width: 5)
             VStack(spacing: -1) {
@@ -163,13 +181,16 @@ private struct DeviceTile: View {
                 if isFull, device.id != shown.first?.id { Spacer(minLength: 2) }
                 HStack(spacing: 6) {
                     ZStack {
-                        Ring(value: device.percentage, color: device.isLow ? .red : device.isCharging ? .green : .white, width: 3)
+                        Ring(value: device.percentage, color: .battery(device.percentage), width: 3)
                         Image(systemName: device.symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.9))
                     }
                     .frame(width: 31, height: 31)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(device.name).font(.system(size: 10.5, weight: .medium)).foregroundStyle(.white.opacity(0.55)).minimumScaleFactor(0.8)
-                        Text(device.level).font(.system(size: 13, weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(device.isLow ? .red : .white)
+                        HStack(spacing: 1) {
+                            Text(device.level).font(.system(size: 13, weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(device.isLow ? .red : .white)
+                            if device.isCharging { Image(systemName: "bolt.fill").font(.system(size: 8, weight: .bold)).foregroundStyle(Color.battery(device.percentage)) }
+                        }
                     }
                     .lineLimit(1)
                 }
@@ -193,22 +214,22 @@ private struct ControlsPage: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // The corners say what the sliders' page would otherwise hide.
+            // Two switches in the corners beside the camera.
             HStack {
-                TimelineView(.everyMinute) { Text($0.date, format: .dateTime.hour(.defaultDigits(amPM: .omitted)).minute()) }
+                CornerSwitch(
+                    symbol: "cup.and.saucer.fill", isOn: model.isKeptAwake, tint: .yellow, title: "Keep awake",
+                    help: model.isKeptAwake ? "The display stays on and your Mac doesn\u{2019}t lock itself. Click to turn off." : "Keep the display on"
+                ) { model.onKeepAwake?(!model.isKeptAwake) }
                 Spacer()
-                if let battery = model.battery {
-                    HStack(spacing: 3) {
-                        if battery.isPluggedIn { Image(systemName: "bolt.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(.green) }
-                        Text("\(battery.percentage)%")
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Battery \(battery.percentage) percent")
+                if let isMuted = model.isMicrophoneMuted {
+                    CornerSwitch(
+                        symbol: isMuted ? "mic.slash.fill" : "mic.fill", isOn: isMuted, tint: .red, title: "Mute microphone",
+                        help: isMuted ? "The microphone is off for all apps. Click to turn it on." : "Mute the microphone"
+                    ) { model.onMuteMicrophone?(!isMuted) }
                 }
             }
-            .font(.system(size: 14, weight: .semibold, design: .rounded)).monospacedDigit()
-            .padding(.horizontal, 24)
-            .frame(height: max(metrics.inset, 38) + 4)
+            .padding(.horizontal, 20)
+            .frame(height: max(metrics.inset, 38) + 6)
             VStack(spacing: 6) {
                 ForEach(LevelKind.allCases, id: \.self) { kind in
                     if let reading = model.levels[kind] { LevelSlider(reading: reading) { model.onSet?(kind, $0) } }
@@ -217,6 +238,32 @@ private struct ControlsPage: View {
             .padding(.horizontal, 24)
             .frame(maxHeight: .infinity)
         }
+    }
+}
+
+/// A switch that fits beside the camera. Lit while it does something.
+private struct CornerSwitch: View {
+    let symbol: String
+    let isOn: Bool
+    let tint: Color
+    let title: String
+    let help: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).contentTransition(.symbolEffect(.replace))
+                .foregroundStyle(isOn ? .black : .white.opacity(0.9))
+                .frame(width: 50, height: 27)
+                .background(isOn ? AnyShapeStyle(tint) : AnyShapeStyle(.white.opacity(0.14)), in: .capsule)
+                .contentShape(.capsule)
+                .animation(.easeOut(duration: 0.15), value: isOn)
+        }
+        .buttonStyle(PressedStyle())
+        .help(help)
+        .accessibilityLabel(title)
+        .accessibilityValue(isOn ? "On" : "Off")
+        .accessibilityAddTraits(.isToggle)
     }
 }
 

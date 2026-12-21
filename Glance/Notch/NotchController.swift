@@ -14,6 +14,10 @@ final class NotchController {
     /// Both from what is playing.
     var mediaMenu: (() -> NSMenu?)?
     var onSkip: ((_ forward: Bool) -> Void)?
+    /// What the right-click menu offers besides the media source.
+    var actions: (() -> [NSMenuItem])?
+    /// Someone reacted to a timer that went off, by opening the island or by swiping it away.
+    var onAcknowledge: ((_ isDismissed: Bool) -> Void)?
     let pages = IslandPagesModel()
 
     private let settings: SettingsStore
@@ -111,6 +115,7 @@ final class NotchController {
         arbiter.isSuspended = isSuspended
         arbiter.isEnabled = settings.values.island.isOn
         if isSuspended || !arbiter.isEnabled { arbiter.clear() }
+        syncPages()
         for surface in surfaces.values { surface.configure(settings.values) }
         screensChanged()
     }
@@ -136,8 +141,24 @@ final class NotchController {
             media: glance, opensFirst: opensFirst, showsBesideNotch: options.showsBesideNotch, lingers: options.lingers,
             peeks: options.peeks ? options.peekDuration : nil, at: MonotonicClock.now()
         )
-        if pages.pages != arbiter.pages { pages.pages = arbiter.pages }
+        syncPages()
         render()
+    }
+
+    func update(timer: CountdownTimer?) {
+        arbiter.timer = timer
+        syncPages()
+        render()
+    }
+
+    /// The full-screen player covers this display, so only levels and notices show there.
+    var coveredDisplay: CGDirectDisplayID? { didSet { if coveredDisplay != oldValue { render() } } }
+    /// Something else of Glance is on the lock screen, and the watchdog has to know.
+    var hasLockScreenPlayer = false { didSet { guardLockScreen() } }
+
+    private func syncPages() {
+        arbiter.showsTimerPage = settings.values.island.showsTimerPage
+        if pages.pages != arbiter.pages { pages.pages = arbiter.pages }
     }
 
     func update(devices: [DeviceBattery]) {
@@ -146,12 +167,15 @@ final class NotchController {
         for surface in surfaces.values { surface.view.isDatePageCompact = devices.isEmpty }
     }
 
+    var isOpen: Bool { arbiter.openPage != nil }
+
     private func open(on display: CGDirectDisplayID) {
         guard arbiter.openPage == nil else { return }
         pages.onOpen?()
         openDisplay = display
         arbiter.open()
         guard arbiter.openPage != nil else { return }
+        onAcknowledge?(false)
         tap(.alignment)
         render()
     }
@@ -184,7 +208,7 @@ final class NotchController {
     private func scene(for id: CGDirectDisplayID, island: Set<CGDirectDisplayID>, scanDisplay: CGDirectDisplayID?, at now: TimeInterval) -> IslandScene {
         if arbiter.scan != .hidden { return id == scanDisplay ? arbiter.scene(at: now) : .hidden }
         guard island.contains(id) else { return .hidden }
-        let isTucked = settings.values.island.hidesInFullScreen && surfaces[id]?.isTucked == true
+        let isTucked = id == coveredDisplay || (settings.values.island.hidesInFullScreen && surfaces[id]?.isTucked == true)
         let scene = arbiter.scene(at: now, isTucked: isTucked), resting = isTucked ? IslandScene.hidden : .idle
         switch scene {
         case .page where id != openDisplay: return resting
@@ -219,7 +243,11 @@ final class NotchController {
         view.isDatePageCompact = pages.devices.isEmpty
         view.makePage = { [pages] page, metrics in AnyView(IslandPageView(page: page, model: pages, metrics: metrics)) }
         view.onHover = { [weak self, weak view] in if let view { self?.hover($0, view, id) } }
-        view.onClick = { [weak self] in self?.open(on: id) }
+        view.onClick = { [weak self] in
+            guard let self else { return }
+            // A click on "Time's Up" is an answer to it.
+            if arbiter.timer?.isFinished == true, arbiter.openPage != .timer { onAcknowledge?(true) } else { open(on: id) }
+        }
         view.onSwipe = { [weak self, weak view] in if let view { self?.swipe($0, view, id) } }
         view.menu = makeMenu()
         surfaces[id] = surface
@@ -252,7 +280,7 @@ final class NotchController {
 
     private var isGuarding = false
     private func guardLockScreen() {
-        let needed = arbiter.isLocked && isDisplayAwake && surfaces.values.contains { $0.isPresented }
+        let needed = arbiter.isLocked && isDisplayAwake && (hasLockScreenPlayer || surfaces.values.contains { $0.isPresented })
         guard needed != isGuarding else { return }
         isGuarding = needed
         if needed { watchdog.start() } else { watchdog.stop() }
@@ -298,6 +326,7 @@ final class NotchController {
         case .open: open(on: id)
         case .close: close()
         case .dismiss:
+            if arbiter.timer?.isFinished == true { return onAcknowledge?(true) ?? () }
             arbiter.dismissNotice(at: MonotonicClock.now())
             render()
         case .next, .previous:
@@ -342,6 +371,8 @@ final class NotchController {
             item.submenu = sources
             menu.addItem(item)
         }
+        for item in actions?() ?? [] { menu.addItem(item) }
+        menu.addItem(.separator())
         menu.addItem(NSMenuItem.running("Settings…") { [weak self] in self?.onOpenSettings?() })
         menu.addItem(.separator())
         menu.addItem(NSMenuItem.running("Quit Glance") { NSApp.terminate(nil) })

@@ -46,6 +46,12 @@ struct IslandSettings: View {
                 Toggle("Swipe up to dismiss", isOn: $model.preferences.island.swipeDismisses)
                 Toggle("Reverse sideways swipes", isOn: $model.preferences.island.naturalSwipes)
             }
+            Section("Timer") {
+                Toggle(isOn: $model.preferences.island.showsTimerPage) {
+                    Text("Timer page")
+                    Text("The last page of the notch. You can also start a timer by right-clicking the notch. It rings while your Mac is awake, or as soon as it wakes up.")
+                }
+            }
             Section("Shape") {
                 Toggle(isOn: $model.preferences.island.showsOutline) {
                     Text("Outline")
@@ -102,7 +108,7 @@ struct MediaSettings: View {
             Section {
                 Toggle(isOn: $model.preferences.island.media.isOn) {
                     Text("Now Playing")
-                    Text("Music, podcasts and videos from any app. The player is the middle page of the notch.")
+                    Text("Music, podcasts and videos from any app. The player is a page of the notch, and opens first while something plays.")
                 }
                 if options.isOn, service.state == .unavailable {
                     Label { Text("Not available"); Text("This macOS version doesn't tell Glance what is playing.") } icon: {
@@ -135,6 +141,40 @@ struct MediaSettings: View {
                     }
                     if options.peeks {
                         ValueSlider("For", value: $model.preferences.island.media.peekDuration, in: IslandPreferences.Media.peekRange, step: 0.5) { String(format: "%.1f s", $0) }
+                    }
+                }
+                Section("Player") {
+                    Picker(selection: $model.preferences.island.media.leftButton) {
+                        ForEach(PlayerOption.allCases, id: \.self) { Text($0.title) }
+                    } label: {
+                        Text("Left button")
+                        Text("It is dimmed when an app doesn\u{2019}t offer this. Spotify doesn\u{2019}t let other apps change favorites.")
+                    }
+                    Picker(selection: $model.preferences.island.media.bar) {
+                        ForEach(IslandPreferences.Media.Wave.allCases, id: \.self) { Text($0.title) }
+                    } label: {
+                        Text("Progress bar")
+                        Text("In the notch, in full screen and on the lock screen.")
+                    }
+                    .pickerStyle(.segmented)
+                }
+                Section("On the lock screen") {
+                    Toggle(isOn: $model.preferences.island.media.showsOnLockScreen) {
+                        Text("Show the player while your Mac is locked")
+                        Text("Play, pause, skip and the position. Anyone at your Mac can see the song and use these buttons.")
+                    }
+                    if options.showsOnLockScreen {
+                        ValueSlider("Height on the screen", value: Binding(
+                            get: { 1 - model.settings.values.island.media.lockScreenHeight }, set: { model.settings.values.island.media.lockScreenHeight = 1 - $0 }
+                        ), in: (1 - IslandPreferences.Media.heightRange.upperBound)...(1 - IslandPreferences.Media.heightRange.lowerBound), step: 0.01) { "\(Int(($0 * 100).rounded()))%" }
+                    }
+                }
+                Section {
+                    LabeledContent {
+                        Button("Open") { model.island.fullScreen.open() }.disabled(service.current == nil)
+                    } label: {
+                        Text("Full-screen player")
+                        Text("Right-click the notch to open it. Escape closes it, Space plays and pauses, the arrow keys skip.")
                     }
                 }
             }
@@ -230,10 +270,31 @@ struct BatterySettings: View {
                     Text("AirPods and their case, Magic accessories and others that share their level with your Mac.")
                 }
                 Toggle(isOn: $model.preferences.island.battery.showsPhones) {
-                    Text("iPhone or cellular iPad nearby")
-                    Text("From Personal Hotspot in the Wi-Fi menu. Your Mac gets only a rough level this way, so it shows as ~50%.")
+                    Text("iPhone and iPad")
+                    Text("Exact while connected by cable and trusted, or over Wi-Fi if you turn that on for the device in Finder. Otherwise a rough level such as ~50%, for an iPhone or cellular iPad nearby.")
                 }
             } header: { Text("On the date page") }
+            Section("Other devices") {
+                Toggle(isOn: $model.preferences.island.battery.warnsForDevices) {
+                    Text("Warn when a device runs low")
+                    Text("Once for each, at \(model.settings.values.island.battery.threshold)%.")
+                }
+                Toggle(isOn: $model.preferences.island.battery.announcesConnections) {
+                    Text("Show AirPods and headphones when they connect")
+                    Text("With their battery, if they share it. Also Bluetooth speakers.")
+                }
+                if model.settings.values.island.battery.announcesConnections {
+                    Picker(selection: $model.preferences.island.battery.showsModels) {
+                        Text("3D models").tag(true)
+                        Text("Symbols").tag(false)
+                    } label: {
+                        Text("Style")
+                        Text("In 3D: AirPods, AirPods Pro, AirPods Max and Beats Studio.")
+                    }
+                    .pickerStyle(.segmented)
+                    Button("Preview") { model.island.previewConnection() }
+                }
+            }
         }
     }
 }

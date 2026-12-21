@@ -5,7 +5,7 @@ import SwiftUI
 /// First-run setup. The order matters: the trade-off is explained and accepted
 /// before anything is asked for.
 struct OnboardingView: View {
-    enum Step: Int, CaseIterable { case welcome, permissions, camera, capture, name, password, done }
+    enum Step: Int, CaseIterable { case welcome, permissions, camera, capture, name, password, island, done }
 
     let model: AppModel
     let onFinish: () -> Void
@@ -34,6 +34,7 @@ struct OnboardingView: View {
                 case .capture: capture
                 case .name: nameStep
                 case .password: password
+                case .island: island
                 case .done: done
                 }
             }
@@ -123,7 +124,26 @@ struct OnboardingView: View {
         VStack(spacing: 20) {
             Image(systemName: "key.horizontal.fill").font(.system(size: 34)).foregroundStyle(.tint).accessibilityHidden(true)
             Heading("Your Mac password", "Glance types it for you after it recognizes you. It is encrypted, stored only on this Mac, and never leaves it. macOS checks it now, so a typo can't cause trouble later.")
-            PasswordEntry(model: model) { step = .done }
+            PasswordEntry(model: model) { step = .island }
+        }
+    }
+
+    private var island: some View {
+        VStack(spacing: 20) {
+            IslandPicture()
+            Heading("Your notch can do more", "Music with a player, volume and brightness, batteries, and a timer. Point at the notch to open it. Face unlock works the same without.")
+            VStack(alignment: .leading, spacing: 12) {
+                Toggle(isOn: Bindable(model.settings).values.island.isOn) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Turn on Dynamic Island").fontWeight(.medium)
+                        Text("Shows these in the notch instead of the macOS displays. You can change it in Settings at any time.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.switch)
+                if case .rival = model.island.status { IslandStatusRow(model: model) }
+            }
+            .padding(14)
+            .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 10))
         }
     }
 
@@ -139,6 +159,19 @@ struct OnboardingView: View {
             }
             .padding(14)
             .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 10))
+            if model.updates.isAvailable {
+                Toggle(isOn: Binding(get: { model.settings.values.updatesAutomatically }, set: {
+                    model.settings.values.updatesAutomatically = $0
+                    model.settings.values.wasAskedAboutUpdates = true
+                })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Keep Glance up to date")
+                        Text("Asks GitHub once a day for a new version and installs it. Nothing about you is sent.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(14)
+                .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 10))
+            }
             Button {
                 finish()
                 model.coordinator.lockAndScan()
@@ -222,6 +255,35 @@ struct OnboardingView: View {
 }
 
 // MARK: Pieces
+
+/// The opened notch at the top of a small screen, drawn by the real page.
+private struct IslandPicture: View {
+    private static let anchor = IslandAnchor(size: CGSize(width: 200, height: 32), hasNotch: true)
+    private let sample: IslandPagesModel = {
+        let model = IslandPagesModel()
+        model.battery = .init(percentage: 82, isPluggedIn: false, isCharging: false, minutesLeft: 312)
+        model.devices = [
+            DeviceBattery(id: "a", name: "iPhone", kind: .phone, symbol: "iphone", percentage: 75, isRough: true),
+            DeviceBattery(id: "b", name: "AirPods", kind: .headphones, symbol: "airpodspro", percentage: 90),
+            DeviceBattery(id: "c", name: "Mouse", kind: .mouse, symbol: "magicmouse.fill", percentage: 64),
+        ]
+        model.pages = IslandPage.allCases
+        return model
+    }()
+
+    var body: some View {
+        let metrics = PageMetrics(anchor: Self.anchor)
+        IslandPageView(page: .overview, model: sample, metrics: metrics)
+            .frame(width: metrics.size.width, height: metrics.size.height)
+            .background(.black, in: .rect(bottomLeadingRadius: 36, bottomTrailingRadius: 36, style: .continuous))
+            .padding(.horizontal, 46)
+            .padding(.bottom, 26)
+            .background(LinearGradient(colors: [Color(red: 0.36, green: 0.42, blue: 0.85), Color(red: 0.62, green: 0.42, blue: 0.85)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .clipShape(.rect(cornerRadius: 16, style: .continuous))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
 
 struct Heading: View {
     let title: String, detail: String

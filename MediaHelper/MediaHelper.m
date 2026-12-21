@@ -12,6 +12,7 @@
 //   {"override": "<bundle id>"}   {"override": ""}   see `beginOverride`
 // In, one per line:
 //   {"command": 2, "source": "<id>"}   {"seek": 61.5, "source": "<id>"}   {"shuffle": true, "source": "<id>"}
+//   {"repeat": 3, "source": "<id>"}   {"like": true, "source": "<id>"}
 //
 // It sends nothing anywhere else and ends when Glance closes its side.
 
@@ -52,7 +53,7 @@ static NSString *lastLine;
 static BOOL isRefreshing, needsRefresh;
 
 static NSString *const kPrefix = @"kMRMediaRemoteNowPlayingInfo";
-static const int kPlaying = 1, kSeek = 24, kSetShuffle = 26, kArtworkSide = 320;
+static const int kPlaying = 1, kSeek = 24, kSetShuffle = 26, kLike = 21, kSetRepeat = 25, kArtworkSide = 640;
 
 static void writeLine(NSDictionary *message) {
   NSData *json = [NSJSONSerialization dataWithJSONObject:message options:NSJSONWritingSortedKeys error:nil];
@@ -114,6 +115,9 @@ static NSDictionary *describe(NSString *key, id client, NSDictionary *info, BOOL
   if ([value(@"IsAlwaysLive", NSNumber.class) boolValue]) source[@"isLive"] = @YES;
   id shuffle = value(@"ShuffleMode", NSNumber.class);
   if (shuffle) source[@"shuffles"] = @([shuffle intValue] > 1);
+  id repeat = value(@"RepeatMode", NSNumber.class), liked = value(@"IsLiked", NSNumber.class);
+  if (repeat) source[@"repeatMode"] = repeat;
+  if (liked) source[@"isLiked"] = @([liked boolValue]);
   if (artwork) source[@"artwork"] = artwork;
   if (commands.count) source[@"commands"] = commands;
   return source;
@@ -311,10 +315,13 @@ static void handle(NSData *line) {
   NSString *key = [order[@"source"] description];
   id client = key ? clients[key] : nil;
   if (!client) return;
-  NSNumber *seek = order[@"seek"], *command = order[@"command"], *shuffle = order[@"shuffle"];
+  NSNumber *seek = order[@"seek"], *command = order[@"command"], *shuffle = order[@"shuffle"], *repeat = order[@"repeat"], *like = order[@"like"];
   if ([seek isKindOfClass:NSNumber.class]) deliver(kSeek, @{option("kMRMediaRemoteOptionPlaybackPosition") : seek}, key, client);
   // 1 is off, 3 is by song.
   else if ([shuffle isKindOfClass:NSNumber.class]) deliver(kSetShuffle, @{option("kMRMediaRemoteOptionShuffleMode") : shuffle.boolValue ? @3 : @1}, key, client);
+  // 1 is off, 2 one song, 3 all.
+  else if ([repeat isKindOfClass:NSNumber.class]) deliver(kSetRepeat, @{option("kMRMediaRemoteOptionRepeatMode") : repeat}, key, client);
+  else if ([like isKindOfClass:NSNumber.class]) deliver(kLike, @{option("kMRMediaRemoteOptionIsNegative") : like.boolValue ? @NO : @YES}, key, client);
   else if ([command isKindOfClass:NSNumber.class]) deliver(command.intValue, nil, key, client);
 }
 

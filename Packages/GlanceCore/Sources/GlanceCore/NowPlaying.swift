@@ -18,13 +18,16 @@ public struct MediaSource: Sendable, Equatable, Identifiable, Decodable {
     public var isLive: Bool
     /// `nil` if the app doesn't say.
     public var shuffles: Bool?
+    /// 1 off, 2 one song, 3 all.
+    public var repeatMode: Int?
+    public var isLiked: Bool?
     /// Names the cover. The picture comes separately.
     public var artwork: String?
     /// What the app accepts, or `nil` if it doesn't say.
     public var commands: Set<Int>?
 
     private enum Key: String, CodingKey {
-        case id, bundleID, name, isPlaying, title, artist, album, duration, elapsed = "elapsedTime", timestamp, rate = "playbackRate", isExplicit, isLive, shuffles, artwork, commands
+        case id, bundleID, name, isPlaying, title, artist, album, duration, elapsed = "elapsedTime", timestamp, rate = "playbackRate", isExplicit, isLive, shuffles, repeatMode, isLiked, artwork, commands
     }
 
     public init(from decoder: any Decoder) throws {
@@ -44,6 +47,8 @@ public struct MediaSource: Sendable, Equatable, Identifiable, Decodable {
         isExplicit = read(.isExplicit, false)
         isLive = read(.isLive, false)
         shuffles = read(.shuffles, nil)
+        repeatMode = read(.repeatMode, nil)
+        isLiked = read(.isLiked, nil)
         artwork = read(.artwork, nil)
         commands = read(.commands, nil)
     }
@@ -168,4 +173,44 @@ public struct MediaPicker: Sendable {
 }
 
 /// Numbers from MediaRemote.
-public enum MediaCommand: Int, Sendable { case play = 0, pause = 1, toggle = 2, next = 4, previous = 5, toggleShuffle = 6, seek = 24, setShuffle = 26 }
+public enum MediaCommand: Int, Sendable { case play = 0, pause = 1, toggle = 2, next = 4, previous = 5, toggleShuffle = 6, toggleRepeat = 7, like = 21, seek = 24, setRepeat = 25, setShuffle = 26 }
+
+/// What the player's left button does.
+public enum PlayerOption: String, Codable, CaseIterable, Sendable {
+    case shuffle, repeats, favorite
+
+    public enum State: Sendable, Equatable {
+        case off, on
+        /// Only for repeat: the same song again.
+        case one
+
+        /// What scripts of players answer.
+        public init?(script answer: String) {
+            switch answer {
+            case "true", "all": self = .on
+            case "false", "off": self = .off
+            case "one": self = .one
+            default: return nil
+            }
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .shuffle: "Shuffle"
+        case .repeats: "Repeat"
+        case .favorite: "Favorite"
+        }
+    }
+
+    public func symbol(_ state: State) -> String {
+        switch self {
+        case .shuffle: "shuffle"
+        case .repeats: state == .one ? "repeat.1" : "repeat"
+        case .favorite: state == .off ? "heart" : "heart.fill"
+        }
+    }
+
+    /// Off, all, one, and off again.
+    public static func nextRepeat(after mode: Int) -> Int { mode == 3 ? 2 : mode == 2 ? 1 : 3 }
+}

@@ -13,85 +13,110 @@ protocol LevelControl: AnyObject {
 
 // MARK: Sound
 
-/// The current output device, through CoreAudio. Public and without a permission.
-final class SoundControl: LevelControl {
-    /// Another output was chosen, or headphones came or went.
-    var onDeviceChange: (() -> Void)?
-    private static let system = AudioObjectID(kAudioObjectSystemObject)
-    private var listener: AudioObjectPropertyListenerBlock?
+/// Reading and changing one property of an audio device.
+private enum Audio {
+    static let system = AudioObjectID(kAudioObjectSystemObject)
 
-    private static func address(_ selector: AudioObjectPropertySelector, output: Bool = false) -> AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(
-            mSelector: selector, mScope: output ? kAudioObjectPropertyScopeOutput : kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain
-        )
+    static func address(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
     }
 
-    private static func get<T: BitwiseCopyable>(_ object: AudioObjectID, _ address: AudioObjectPropertyAddress, _ empty: T) -> T? {
+    static func get<T: BitwiseCopyable>(_ object: AudioObjectID, _ address: AudioObjectPropertyAddress, _ empty: T) -> T? {
         var address = address, value = empty, size = UInt32(MemoryLayout<T>.size)
         return AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr ? value : nil
     }
 
-    private static func put<T: BitwiseCopyable>(_ object: AudioObjectID, _ address: AudioObjectPropertyAddress, _ value: T) {
+    @discardableResult
+    static func put<T: BitwiseCopyable>(_ object: AudioObjectID, _ address: AudioObjectPropertyAddress, _ value: T) -> Bool {
         var address = address, value = value
-        AudioObjectSetPropertyData(object, &address, 0, nil, UInt32(MemoryLayout<T>.size), &value)
+        return AudioObjectSetPropertyData(object, &address, 0, nil, UInt32(MemoryLayout<T>.size), &value) == noErr
     }
 
-    private static func isSettable(_ object: AudioObjectID, _ address: AudioObjectPropertyAddress) -> Bool {
+    static func isSettable(_ object: AudioObjectID, _ address: AudioObjectPropertyAddress) -> Bool {
         var address = address, settable = DarwinBoolean(false)
         return AudioObjectHasProperty(object, &address) && AudioObjectIsPropertySettable(object, &address, &settable) == noErr && settable.boolValue
     }
 
-    private static let volume = address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, output: true)
-    private static let mute = address(kAudioDevicePropertyMute, output: true)
-    private static let defaultOutput = address(kAudioHardwarePropertyDefaultOutputDevice)
+    static func name(of device: AudioObjectID) -> String {
+        var address = address(kAudioObjectPropertyName), name: Unmanaged<CFString>?, size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &name) == noErr else { return "" }
+        return name?.takeRetainedValue() as String? ?? ""
+    }
+
+    /// Calls back on the main queue until `stop` is called.
+    final class Listener {
+        private var address: AudioObjectPropertyAddress
+        private let block: AudioObjectPropertyListenerBlock
+
+        init(_ selector: AudioObjectPropertySelector, _ action: @escaping @MainActor () -> Void) {
+            address = Audio.address(selector)
+            block = { _, _ in MainActor.assumeIsolated { action() } }
+            AudioObjectAddPropertyListenerBlock(Audio.system, &address, .main, block)
+        }
+
+        func stop() { AudioObjectRemovePropertyListenerBlock(Audio.system, &address, .main, block) }
+    }
+}
+
+/// The current output device, through CoreAudio. Public and without a permission.
+final class SoundControl: LevelControl {
+    /// Another output was chosen, or headphones came or went.
+    var onDeviceChange: (() -> Void)?
+    /// Something new that connected over Bluetooth.
+    var onConnect: ((Output) -> Void)?
+    private var listeners: [Audio.Listener] = []
+    private var wireless: Set<String> = []
+
+    private static let volume = Audio.address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioObjectPropertyScopeOutput)
+    private static let mute = Audio.address(kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput)
+    private static let defaultOutput = Audio.address(kAudioHardwarePropertyDefaultOutputDevice)
 
     private var device: AudioObjectID? {
-        Self.get(Self.system, Self.defaultOutput, AudioObjectID(0)).flatMap { $0 == kAudioObjectUnknown ? nil : $0 }
+        Audio.get(Audio.system, Self.defaultOutput, AudioObjectID(0)).flatMap { $0 == kAudioObjectUnknown ? nil : $0 }
     }
 
     func start() {
-        guard listener == nil else { return }
-        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in MainActor.assumeIsolated { self?.onDeviceChange?() } }
-        var address = Self.defaultOutput
-        AudioObjectAddPropertyListenerBlock(Self.system, &address, .main, block)
-        listener = block
+        guard listeners.isEmpty else { return }
+        wireless = Set(outputs().filter(\.isWireless).map(\.name))
+        listeners = [
+            Audio.Listener(kAudioHardwarePropertyDefaultOutputDevice) { [weak self] in self?.onDeviceChange?() },
+            Audio.Listener(kAudioHardwarePropertyDevices) { [weak self] in self?.lookForNew() },
+        ]
     }
 
     func stop() {
-        guard let listener else { return }
-        var address = Self.defaultOutput
-        AudioObjectRemovePropertyListenerBlock(Self.system, &address, .main, listener)
-        self.listener = nil
+        for listener in listeners { listener.stop() }
+        listeners = []
+    }
+
+    private func lookForNew() {
+        let now = outputs().filter(\.isWireless), new = now.first { !wireless.contains($0.name) }
+        wireless = Set(now.map(\.name))
+        if let new { onConnect?(new) }
     }
 
     func read() -> LevelReading? {
-        guard let device, Self.isSettable(device, Self.volume), let level = Self.get(device, Self.volume, Float32(0)) else { return nil }
-        let name = Self.name(of: device)
+        guard let device, Audio.isSettable(device, Self.volume), let level = Audio.get(device, Self.volume, Float32(0)) else { return nil }
+        let name = Audio.name(of: device)
         return LevelReading(
-            kind: .sound, value: Double(level), isMuted: Self.get(device, Self.mute, UInt32(0)) == 1,
+            kind: .sound, value: Double(level), isMuted: Audio.get(device, Self.mute, UInt32(0)) == 1,
             symbol: OutputSymbol.name(for: name, transport: Self.transport(of: device), isHeadphoneJack: Self.usesHeadphoneJack(device)), name: name
         )
     }
 
     func set(_ value: Double) {
         guard let device else { return }
-        Self.put(device, Self.volume, Float32(value))
+        Audio.put(device, Self.volume, Float32(value))
         setMuted(false)
     }
 
     func setMuted(_ muted: Bool) {
-        guard let device, Self.isSettable(device, Self.mute) else { return }
-        Self.put(device, Self.mute, UInt32(muted ? 1 : 0))
-    }
-
-    private static func name(of device: AudioObjectID) -> String {
-        var address = address(kAudioObjectPropertyName), name: Unmanaged<CFString>?, size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &name) == noErr else { return "" }
-        return name?.takeRetainedValue() as String? ?? ""
+        guard let device, Audio.isSettable(device, Self.mute) else { return }
+        Audio.put(device, Self.mute, UInt32(muted ? 1 : 0))
     }
 
     private static func transport(of device: AudioObjectID) -> OutputSymbol.Transport {
-        switch get(device, address(kAudioDevicePropertyTransportType), UInt32(0)) {
+        switch Audio.get(device, Audio.address(kAudioDevicePropertyTransportType), UInt32(0)) {
         case kAudioDeviceTransportTypeBuiltIn: .builtIn
         case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: .bluetooth
         case kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeDisplayPort: .display
@@ -103,7 +128,7 @@ final class SoundControl: LevelControl {
 
     /// The speakers and the headphone jack are one device with two sources on some Macs.
     private static func usesHeadphoneJack(_ device: AudioObjectID) -> Bool {
-        get(device, address(kAudioDevicePropertyDataSource, output: true), UInt32(0)) == 0x6864_706E // 'hdpn'
+        Audio.get(device, Audio.address(kAudioDevicePropertyDataSource, kAudioObjectPropertyScopeOutput), UInt32(0)) == 0x6864_706E // 'hdpn'
     }
 
     // MARK: Outputs
@@ -113,26 +138,30 @@ final class SoundControl: LevelControl {
         var name: String
         var symbol: String
         var isCurrent: Bool
+        var isWireless = false
     }
 
     /// Everything sound can go to right now. AirPlay speakers appear only once macOS uses them.
     func outputs() -> [Output] {
-        var address = Self.address(kAudioHardwarePropertyDevices), size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(Self.system, &address, 0, nil, &size) == noErr else { return [] }
+        var address = Audio.address(kAudioHardwarePropertyDevices), size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(Audio.system, &address, 0, nil, &size) == noErr else { return [] }
         var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(Self.system, &address, 0, nil, &size, &ids) == noErr else { return [] }
+        guard AudioObjectGetPropertyData(Audio.system, &address, 0, nil, &size, &ids) == noErr else { return [] }
         let current = device
         return ids.compactMap { id in
-            var streams = Self.address(kAudioDevicePropertyStreams, output: true), bytes: UInt32 = 0
-            let canBeDefault = Self.get(id, Self.address(kAudioDevicePropertyDeviceCanBeDefaultDevice, output: true), UInt32(0)) == 1
-            let isHidden = Self.get(id, Self.address(kAudioDevicePropertyIsHidden), UInt32(0)) == 1
+            var streams = Audio.address(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput), bytes: UInt32 = 0
+            let canBeDefault = Audio.get(id, Audio.address(kAudioDevicePropertyDeviceCanBeDefaultDevice, kAudioObjectPropertyScopeOutput), UInt32(0)) == 1
+            let isHidden = Audio.get(id, Audio.address(kAudioDevicePropertyIsHidden), UInt32(0)) == 1
             guard canBeDefault, !isHidden, AudioObjectGetPropertyDataSize(id, &streams, 0, nil, &bytes) == noErr, bytes > 0 else { return nil }
-            let name = Self.name(of: id)
-            return Output(id: id, name: name, symbol: OutputSymbol.name(for: name, transport: Self.transport(of: id), isHeadphoneJack: Self.usesHeadphoneJack(id)), isCurrent: id == current)
+            let name = Audio.name(of: id), transport = Self.transport(of: id)
+            return Output(
+                id: id, name: name, symbol: OutputSymbol.name(for: name, transport: transport, isHeadphoneJack: Self.usesHeadphoneJack(id)),
+                isCurrent: id == current, isWireless: transport == .bluetooth
+            )
         }
     }
 
-    func select(_ output: AudioObjectID) { Self.put(Self.system, Self.defaultOutput, output) }
+    func select(_ output: AudioObjectID) { Audio.put(Audio.system, Self.defaultOutput, output) }
 
     // MARK: The click
 
@@ -144,6 +173,56 @@ final class SoundControl: LevelControl {
         click?.stop()
         click?.play()
     }
+}
+
+// MARK: Microphone
+
+/// Turns the current microphone off for every app, the way its own mute switch would.
+///
+/// This is a setting of the device, so another app could turn it on again or use another
+/// microphone. It is a convenience for calls, not a guard against software. Changing
+/// it needs no permission, and Glance never listens.
+final class Microphone {
+    var onChange: (() -> Void)?
+    private var listener: Audio.Listener?
+    /// What Glance has muted, to undo exactly that.
+    private var muted: Set<AudioObjectID> = []
+    private static let mute = Audio.address(kAudioDevicePropertyMute, kAudioObjectPropertyScopeInput)
+
+    private var device: AudioObjectID? {
+        Audio.get(Audio.system, Audio.address(kAudioHardwarePropertyDefaultInputDevice), AudioObjectID(0)).flatMap { $0 == kAudioObjectUnknown ? nil : $0 }
+    }
+
+    var isMutedByGlance: Bool { !muted.isEmpty }
+
+    /// `nil` without a microphone that can be muted.
+    var isMuted: Bool? {
+        guard let device, Audio.isSettable(device, Self.mute) else { return nil }
+        return Audio.get(device, Self.mute, UInt32(0)) == 1
+    }
+
+    func setMuted(_ on: Bool) {
+        guard let device else { return }
+        if on {
+            if Audio.put(device, Self.mute, UInt32(1)) { muted.insert(device) }
+            // Another microphone chosen while muted is muted as well.
+            listener = listener ?? Audio.Listener(kAudioHardwarePropertyDefaultInputDevice) { [weak self] in self?.followDevice() }
+        } else {
+            for id in muted.union([device]) { Audio.put(id, Self.mute, UInt32(0)) }
+            muted = []
+            listener?.stop()
+            listener = nil
+        }
+        onChange?()
+    }
+
+    private func followDevice() {
+        if !muted.isEmpty, let device, Audio.put(device, Self.mute, UInt32(1)) { muted.insert(device) }
+        onChange?()
+    }
+
+    /// Quitting mustn't leave you muted with the switch gone.
+    func restore() { if !muted.isEmpty { setMuted(false) } }
 }
 
 // MARK: Display

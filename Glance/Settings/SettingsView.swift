@@ -286,10 +286,18 @@ struct UpdateSection: View {
                     Text(title)
                     if let detail { Text(detail) }
                 }
-                Toggle(isOn: $model.preferences.checkForUpdates) {
+                Toggle(isOn: Binding(get: { model.settings.values.updatesAutomatically }, set: {
+                    model.settings.values.updatesAutomatically = $0
+                    model.settings.values.wasAskedAboutUpdates = true
+                })) {
+                    Text("Update automatically")
+                    Text("Checks once a day and installs when that doesn\u{2019}t interrupt you: at start, once your Touch ID session has ended, or a day later just after you unlock. Then macOS asks for Touch ID once, for face unlock.")
+                }
+                Toggle(isOn: Binding(get: { model.settings.values.checkForUpdates || model.settings.values.updatesAutomatically }, set: { model.settings.values.checkForUpdates = $0 })) {
                     Text("Check once a day")
                     Text("Downloads one small file from GitHub with the latest version number. Nothing about you or this Mac is sent.")
                 }
+                .disabled(model.settings.values.updatesAutomatically)
             }
         }
     }
@@ -310,6 +318,7 @@ struct UpdateSection: View {
     private var detail: String? {
         switch model.updates.state {
         case .needsSystem(let system): "It needs macOS \(system) or later."
+        case .available where model.settings.values.updatesAutomatically: "It installs by itself at the next good moment. Or install it now: Glance checks its signature and reopens."
         case .available: "Glance downloads it, checks its signature and reopens. Your faces, password and settings stay."
         case .failed(let message, _): message
         default: nil

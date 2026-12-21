@@ -48,15 +48,19 @@ public struct DeviceBattery: Sendable, Equatable, Identifiable {
         )
     }
 
-    /// An iPhone or iPad with a cellular connection, as the Wi-Fi menu lists it. `model` is like "iPhone17,1".
-    public init?(phone name: String, id: String, model: String, percentage: Int) {
+    /// An iPhone or iPad. `model` is like "iPhone17,1".
+    public init?(phone name: String, model: String, percentage: Int, isCharging: Bool = false, isRough: Bool) {
         guard (1...100).contains(percentage) else { return nil }
         let isTablet = model.hasPrefix("iPad")
         self.init(
-            id: id, name: Self.short(name) ?? (isTablet ? "iPad" : "iPhone"), kind: isTablet ? .tablet : .phone, symbol: isTablet ? "ipad" : "iphone",
-            percentage: percentage, isRough: true
+            // The same for both ways to hear about it.
+            id: "\(model) \(name)", name: Self.short(name) ?? (isTablet ? "iPad" : "iPhone"), kind: isTablet ? .tablet : .phone, symbol: isTablet ? "ipad" : "iphone",
+            percentage: percentage, isCharging: isCharging, isRough: isRough
         )
     }
+
+    /// An exact level is better than a rough one of the same device.
+    public static func merged(exact: [DeviceBattery], rough: [DeviceBattery]) -> [DeviceBattery] { exact + rough.filter { device in !exact.contains { $0.id == device.id } } }
 
     /// Low ones first, then by kind.
     public static func sorted(_ devices: [DeviceBattery]) -> [DeviceBattery] {
@@ -87,5 +91,30 @@ public struct DeviceBattery: Sendable, Equatable, Identifiable {
         case .keyboard: "keyboard.fill"
         case .other: name.contains("controller") ? "gamecontroller.fill" : "battery.100percent"
         }
+    }
+}
+
+/// Notices devices that run low. Once per device, until it has been charged.
+public struct DeviceWatch: Sendable {
+    private var warned: Set<String> = []
+    private var hasSeenAny = false
+
+    public init() {}
+
+    public mutating func update(_ devices: [DeviceBattery], threshold: Int) -> IslandNotice? {
+        defer { hasSeenAny = hasSeenAny || !devices.isEmpty }
+        for device in devices where device.isCharging || device.percentage > threshold + 5 { warned.remove(device.id) }
+        let low = devices.filter { !$0.isCharging && $0.percentage <= threshold && !warned.contains($0.id) }
+        warned.formUnion(low.map(\.id))
+        // Starting the app isn't news.
+        guard hasSeenAny, let lowest = low.min(by: { $0.percentage < $1.percentage }) else { return nil }
+        return low.count == 1
+            ? IslandNotice(kind: .device, title: "\(lowest.name) Low", detail: lowest.level, symbol: lowest.symbol, tint: .red)
+            : IslandNotice(kind: .device, title: "\(low.count) Devices Low", detail: lowest.level, symbol: lowest.symbol, tint: .red)
+    }
+
+    /// "AirPods 85%", for something that has just connected.
+    public static func connected(_ name: String, symbol: String, battery: DeviceBattery?) -> IslandNotice {
+        IslandNotice(kind: .connection, title: DeviceBattery.short(name) ?? "Headphones", detail: battery?.level, symbol: symbol, tint: battery.map { .battery($0.percentage) } ?? .plain)
     }
 }

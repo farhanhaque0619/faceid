@@ -18,16 +18,39 @@ public enum NotchPhase: Equatable, Sendable {
 /// Something that shows for a few seconds and goes away by itself.
 public struct IslandNotice: Sendable, Equatable {
     /// A newer notice of the same kind replaces an older one instead of waiting behind it.
-    public enum Kind: String, Sendable { case battery, lowPower }
-    public enum Tint: Sendable { case plain, green, yellow, red }
+    public enum Kind: String, Sendable { case battery, lowPower, device, connection, timer, update }
+    public enum Tint: Sendable {
+        case plain, green, yellow, orange, red
+        /// The one rule for every battery: green from 60%, yellow above 20%, red from there down.
+        public static func battery(_ percentage: Int) -> Tint { percentage >= 60 ? .green : percentage > 20 ? .yellow : .red }
+    }
+
+    /// Headphones that can show up in 3D.
+    public enum Model: String, Sendable, CaseIterable {
+        case airPods, airPodsPro, airPodsMax, beatsStudio
+        /// From the name of an audio device and the symbol that goes with it.
+        public init?(name: String, symbol: String) {
+            let name = name.lowercased()
+            switch symbol {
+            case "airpods": self = .airPods
+            case "airpodspro": self = .airPodsPro
+            case "airpodsmax": self = .airPodsMax
+            // Not the Studio Buds, which look nothing like them.
+            case "beats.headphones" where (name.contains("studio") || name.contains("solo")) && !name.contains("buds"): self = .beatsStudio
+            default: return nil
+            }
+        }
+    }
 
     public var kind: Kind
+    public var model: Model?
     public var title: String
     public var detail: String?
     public var symbol: String
     public var tint: Tint
 
-    public init(kind: Kind, title: String, detail: String? = nil, symbol: String, tint: Tint = .plain) {
+    public init(kind: Kind, model: Model? = nil, title: String, detail: String? = nil, symbol: String, tint: Tint = .plain) {
+        self.model = model
         self.kind = kind
         self.title = title
         self.detail = detail
@@ -36,9 +59,9 @@ public struct IslandNotice: Sendable, Equatable {
     }
 }
 
-/// What the opened island can show, from left to right. The middle one is there only
-/// while something has media.
-public enum IslandPage: String, Codable, CaseIterable, Sendable { case overview, nowPlaying, controls }
+/// What the opened island can show, from left to right. The player is there only while
+/// something has media.
+public enum IslandPage: String, Codable, CaseIterable, Sendable { case overview, nowPlaying, controls, timer }
 
 /// The one thing the notch shows right now.
 public enum IslandScene: Sendable, Equatable {
@@ -49,9 +72,10 @@ public enum IslandScene: Sendable, Equatable {
     case level(LevelReading)
     case notice(IslandNotice)
     /// A new song's name, under the notch for a moment.
-    case peek(MediaGlance)
-    /// Cover and waveform on either side of the notch.
-    case media(MediaGlance)
+    case peek(MediaGlance, timer: CountdownTimer? = nil)
+    /// Cover and waveform on either side of the notch. A running timer takes the waveform's place.
+    case media(MediaGlance, timer: CountdownTimer? = nil)
+    case timer(CountdownTimer)
     case page(IslandPage)
     /// Face unlock. Always wins.
     case scan(NotchPhase)
@@ -60,8 +84,8 @@ public enum IslandScene: Sendable, Equatable {
 /// Decides who gets the notch, so features never fight over it.
 ///
 /// Order: face unlock, then nothing at all while something else owns the notch or the
-/// Mac is locked, then a level being changed, a notice, the opened island, a new song,
-/// what is playing, and last the plain notch. Anything with an end time reports it through `nextChange`, so the
+/// Mac is locked, then a level being changed, a timer that went off, a notice, the opened
+/// island, a new song, what is playing or counting down, and last the plain notch. Anything with an end time reports it through `nextChange`, so the
 /// app can sleep until then instead of checking.
 public struct IslandArbiter: Sendable {
     /// Is the Dynamic Island part turned on? Face unlock works either way.
@@ -74,6 +98,9 @@ public struct IslandArbiter: Sendable {
     public private(set) var openPage: IslandPage?
     /// Where opening starts without music: the page that was used last.
     public private(set) var lastPage = IslandPage.overview
+    /// The countdown, if there is one. Once it has ended it stays until someone reacts.
+    public var timer: CountdownTimer?
+    public var showsTimerPage = true
     /// What the media sources have, if anything.
     public private(set) var media: MediaStatus?
     private var peek: (glance: MediaGlance, until: TimeInterval)?
@@ -96,12 +123,16 @@ public struct IslandArbiter: Sendable {
         if isBlocked { return .hidden }
         // The controls page has sliders that move by themselves.
         if let level, level.until > now, openPage != .controls { return .level(level.reading) }
+        // Once its page is open, that says it.
+        if let timer, timer.isFinished, openPage != .timer {
+            return .notice(IslandNotice(kind: .timer, title: "Time\u{2019}s Up", detail: CountdownTimer.name(timer.length), symbol: "timer", tint: .orange))
+        }
         if let current, current.until > now { return .notice(current.notice) }
         if isTucked { return .hidden }
         if let openPage { return .page(openPage) }
-        if let peek, peek.until > now { return .peek(peek.glance) }
-        if let media, media.showsBesideNotch, mediaUntil.map({ $0 > now }) ?? true { return .media(media.glance) }
-        return .idle
+        if let peek, peek.until > now { return .peek(peek.glance, timer: timer) }
+        if let media, media.showsBesideNotch, mediaUntil.map({ $0 > now }) ?? true { return .media(media.glance, timer: timer) }
+        return timer.map(IslandScene.timer) ?? .idle
     }
 
     public var nextChange: TimeInterval? { [level?.until, current?.until, peek?.until, mediaUntil].compactMap { $0 }.min() }
@@ -181,13 +212,21 @@ public struct IslandArbiter: Sendable {
         }
     }
 
-    public var pages: [IslandPage] { IslandPage.allCases.filter { $0 != .nowPlaying || media != nil } }
+    public var pages: [IslandPage] {
+        IslandPage.allCases.filter {
+            switch $0 {
+            case .nowPlaying: media != nil
+            case .timer: showsTimerPage || timer != nil
+            case .overview, .controls: true
+            }
+        }
+    }
 
     // MARK: Opening
 
     public mutating func open() {
         guard !isBlocked, scan == .hidden else { return }
-        openPage = media?.opensFirst == true ? .nowPlaying : pages.contains(lastPage) ? lastPage : .overview
+        openPage = timer?.isFinished == true ? .timer : media?.opensFirst == true ? .nowPlaying : timer != nil ? .timer : pages.contains(lastPage) ? lastPage : .overview
         // What was asked for comes before what happened to be showing.
         level = nil
     }
@@ -260,8 +299,8 @@ public struct BatteryWatch: Sendable {
         let level = "\(new.percentage)%"
         if new.isPluggedIn != old.isPluggedIn {
             return new.isPluggedIn
-                ? IslandNotice(kind: .battery, title: "Charging", detail: level, symbol: "battery.100percent.bolt", tint: .green)
-                : IslandNotice(kind: .battery, title: "On Battery", detail: level, symbol: Self.symbol(new.percentage), tint: new.percentage <= threshold ? .red : .plain)
+                ? IslandNotice(kind: .battery, title: "Charging", detail: level, symbol: "battery.100percent.bolt", tint: .battery(new.percentage))
+                : IslandNotice(kind: .battery, title: "On Battery", detail: level, symbol: Self.symbol(new.percentage), tint: new.percentage <= threshold ? .red : .battery(new.percentage))
         }
         if !new.isPluggedIn, new.percentage <= threshold, !hasWarned {
             hasWarned = true

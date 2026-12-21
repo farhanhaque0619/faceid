@@ -45,12 +45,15 @@ for macOS 15 or later. [How to open it the first time](#install).
 - **Dynamic Island** (off until you turn it on): the notch shows volume, brightness,
   keyboard light and battery in place of the macOS displays, and opens by hover or swipe
   to a page with the date, the time and the batteries of your Mac, AirPods, Magic
-  accessories and an iPhone nearby, and to one with sliders.
+  accessories and iPhone, to one with sliders and switches to keep the Mac awake and mute
+  the microphone, and to a timer. AirPods show up in 3D when they connect.
 - **Now Playing** in the same notch: the cover and a waveform while something plays, and a
   player as the middle page. It follows whatever starts playing in any app, and
   goes back to a default source you choose. Two fingers sideways change the song, three
-  change the page. More is planned, see [docs/ALCOVE-CHECKLIST.md](docs/ALCOVE-CHECKLIST.md).
-- Updates itself when you press a button, and installs only what is signed.
+  change the page. Right-click the notch for a full-screen player. The music can also show
+  on the lock screen. What is still missing: see [docs/ALCOVE-CHECKLIST.md](docs/ALCOVE-CHECKLIST.md).
+- Updates itself when you press a button, or automatically if you turn that on, and
+  installs only what is signed.
 - Works with the lid closed and an external camera, on Macs with and without a
   notch, on Apple silicon and Intel, from macOS 15.
 
@@ -185,6 +188,12 @@ server can hide that a new version exists, and someone who steals the publisher'
 *and* can publish downloads can ship anything. The first download, by hand, has
 only https and GitHub to vouch for it.
 
+Automatic updates, off until you turn them on, pass the same checks. Reopening Glance ends
+the Touch ID session, and with it face unlock until you authorize again. So an update waits
+until there is no session to lose: at the start of Glance, or once the session has ended. After
+a day it installs shortly after you unlock the Mac, when you are there to answer. It never
+installs at the lock screen.
+
 **Choices that follow from this**
 
 - The session locks after 12 hours without use by default, and at every restart.
@@ -237,13 +246,13 @@ clean up because there never were any. You can also remove Glance from the lists
 | --- | --- | --- |
 | Camera | To see your face, only during a scan or a preview you opened | No face unlock |
 | Accessibility | To type at the lock screen, and to answer the volume and brightness keys when Dynamic Island is on | No face unlock, and the keys stay with macOS |
-| Automation of Spotify or Music | Only for the shuffle button, which these two offer to scripts alone. macOS asks when you first press it | No shuffle |
+| Automation of Spotify or Music | Only for the player's left button (shuffle, repeat or favorite), which these two offer to scripts alone. macOS asks when you first press it | That button does nothing |
 | Location | Only for trusted places; macOS counts Wi-Fi names as location | Trusted places refuses to unlock |
 
-**Network:** none, until you press *Check for Updates* or turn on the daily check,
-which is off by default. A check downloads one small file from GitHub, without cookies
-or identifiers. If there is a new version, it is downloaded only when you press *Update
-and Reopen*. GitHub sees your IP address, as with any download. Copies you build
+**Network:** none, until you press *Check for Updates* or turn on the daily check or
+automatic updates, which are off by default. A check downloads one small file from GitHub,
+without cookies or identifiers. If there is a new version, it is downloaded when you press
+*Update and Reopen*, or by itself with automatic updates. GitHub sees your IP address, as with any download. Copies you build
 yourself have no update address and never connect.
 
 ## Showing the notch on the lock screen
@@ -264,6 +273,10 @@ Screen and Try It" button. Without it, the display is put to sleep instead.
 
 ![The Dynamic Island: closed, volume, mute, brightness, keyboard light, charging, both pages and face unlock, in two sets of options](docs/images/island-states.png)
 
+![The full-screen player: a cover on a moving background made of its colors](docs/images/full-screen.jpg)
+
+![AirPods Pro, AirPods, AirPods Max and Beats Studio connecting, with their battery](docs/images/models.png)
+
 ![Now Playing: a new song, beside the notch, paused, a long name, the player playing and paused, with and without a notch](docs/images/now-playing.png)
 
 **Private functions of the Dynamic Island.** Each sits behind one small type. If macOS
@@ -276,7 +289,8 @@ drops one, that feature goes and the rest stays.
 | `SLSCopyManagedDisplaySpaces` | Noticing full-screen apps | The notch stays visible in full screen |
 | `CAFilter` | Blur while pages open | They fade without a blur |
 | `IOPSCopyPowerSourcesByType` | Batteries of AirPods and accessories | They are missing from the date page |
-| `SFRemoteHotspotSession` | Battery of an iPhone nearby | It is missing from the date page |
+| `SFRemoteHotspotSession` | Rough battery of an iPhone nearby | It is missing from the date page |
+| `MobileDevice` | Exact battery of an iPhone or iPad that trusts this Mac | The rough level, if there is one |
 | Fields of swipe events | Turning pages with three fingers | Three fingers switch desktops again. The dots still turn pages |
 | `MediaRemote` | What is playing, and play, pause, skip and seek | No Now Playing. Settings says so |
 
@@ -306,6 +320,19 @@ or the internet. An iPhone or cellular iPad comes from the list behind Personal 
 Wi-Fi menu. macOS passes its level on in only four steps, 20, 50, 75 and 100, so Glance
 writes "~50%". An iPad without cellular and an Apple Watch aren't in that list. Glance
 only looks at it, and never turns a hotspot on.
+
+An iPhone or iPad that is connected by cable and trusts the Mac gives its exact level, the
+way Finder reads it. The same works over Wi-Fi with *Show this iPhone when on Wi-Fi* turned
+on in Finder. Glance reads the level, name and model, changes nothing, and never asks a device to
+trust the Mac. For low battery warnings it also looks every 15 minutes.
+
+**The player on the lock screen** is a small window of its own. It can't take the
+keyboard, is no larger than its card, stays away from the password field, and offers play, skip
+and the position. The thread that removes a hanging notch removes it too. Anyone at
+the Mac can see the song and use the buttons, and there is a switch for that in Settings.
+
+**The 3D headphones** are formulas in `DeviceModel.swift`. They are drawn into 72 small
+pictures when headphones connect, in about 0.1 s, and played like a flip book.
 
 **If Glance hangs at the lock screen,** a separate thread notices within about 8 seconds
 and ends it, and macOS removes its window. Its windows can't take the keyboard at any

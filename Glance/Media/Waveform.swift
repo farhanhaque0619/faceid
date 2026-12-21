@@ -130,7 +130,7 @@ final class MarqueeLayer {
     func show(_ text: String, width: CGFloat, centered: Bool, scale: CGFloat) {
         guard shown?.text != text || shown?.width != width else { return }
         shown = (text, width)
-        let length = self.width(of: text), slides = length > width && !Springs.reduceMotion
+        let length = self.width(of: text), slides = length > width && !Springs.reduceMotion, edge = NSNumber(value: Double(1 - 14 / max(width, 28)))
         Springs.set {
             layer.bounds = CGRect(x: 0, y: 0, width: width, height: height)
             layer.masksToBounds = true
@@ -144,9 +144,9 @@ final class MarqueeLayer {
             }
             second.isHidden = !slides
             fadeOut.frame = layer.bounds
-            let edge = NSNumber(value: Double(1 - 14 / max(width, 28)))
-            fadeOut.colors = [CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 0)]
-            fadeOut.locations = [0, edge, 1]
+            fadeOut.removeAllAnimations()
+            fadeOut.colors = [CGColor(gray: 0, alpha: 0), CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 0)]
+            fadeOut.locations = [-0.2, 0, edge, 1]
             layer.mask = length > width ? fadeOut : nil
         }
         guard slides else { return }
@@ -161,6 +161,14 @@ final class MarqueeLayer {
             slide.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
             part.add(slide, forKey: "slide")
         }
+        // On the left it fades only while it moves; at rest the first letter is whole.
+        let left = CAKeyframeAnimation(keyPath: "locations"), start = Self.pause / duration, soft = [0, NSNumber(value: Double(14 / max(width, 28))), edge, 1], whole = [-0.2, 0, edge, 1]
+        left.values = [whole, whole, soft, soft, whole]
+        left.keyTimes = [0, NSNumber(value: start), NSNumber(value: min(start + 0.05, 0.9)), 0.96, 1]
+        left.duration = duration
+        left.repeatCount = .infinity
+        left.preferredFrameRateRange = CAFrameRateRange(minimum: 20, maximum: 60, preferred: 30)
+        fadeOut.add(left, forKey: "left")
     }
 }
 
@@ -168,10 +176,11 @@ struct MarqueeText: NSViewRepresentable {
     let text: String
     let font: NSFont
     var color = CGColor(gray: 1, alpha: 1)
+    var isCentered = false
 
     final class Host: NSView {
         let line: MarqueeLayer
-        var text = ""
+        var text = "", isCentered = false
         init(font: NSFont, color: CGColor) {
             line = MarqueeLayer(font: font, color: color)
             super.init(frame: .zero)
@@ -183,13 +192,14 @@ struct MarqueeText: NSViewRepresentable {
         required init?(coder: NSCoder) { nil }
         override func layout() {
             super.layout()
-            line.show(text, width: bounds.width, centered: false, scale: window?.backingScaleFactor ?? 2)
+            line.show(text, width: bounds.width, centered: isCentered, scale: window?.backingScaleFactor ?? 2)
         }
     }
 
     func makeNSView(context: Context) -> Host { Host(font: font, color: color) }
     func updateNSView(_ view: Host, context: Context) {
         view.text = text
+        view.isCentered = isCentered
         view.needsLayout = true
         view.setAccessibilityElement(true)
         view.setAccessibilityRole(.staticText)

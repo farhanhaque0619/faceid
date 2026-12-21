@@ -90,3 +90,16 @@ public enum UpdatePolicy {
         return pieces.contains(nil) || pieces.isEmpty ? nil : pieces.compactMap { $0 }
     }
 }
+
+/// When an update may install by itself. Reopening Glance ends the Touch ID session, and
+/// with it face unlock until the next Touch ID, so it waits for a moment when that costs
+/// nothing, and in the end for one when you are there to answer.
+public enum UpdateMoment {
+    public static let patience: TimeInterval = 86_400
+
+    /// `waited`: since the update was found. `hasJustUnlocked`: you are at the Mac right now.
+    public static func isGood(isLocked: Bool, hasSession: Bool, isBusy: Bool, hasJustUnlocked: Bool, waited: TimeInterval) -> Bool {
+        guard !isLocked, !isBusy else { return false }
+        return !hasSession || (hasJustUnlocked && waited > patience)
+    }
+}
