@@ -56,6 +56,15 @@ enum Snapshots {
                 try await save(view, "settings-\(section.rawValue)\(dark ? "-dark" : "")", to: output, size: CGSize(width: 780, height: 900), dark: dark)
             }
         }
+        // With another notch app running this shows the hint about it, and no island.
+        model.settings.values.island.isOn = true
+        for section in [SettingsSection.island, .media, .levels, .battery] {
+            let navigation = SettingsNavigation()
+            navigation.section = section
+            let view = SettingsView(model: model, navigation: navigation, openFaceLab: {}, onErased: {})
+            try await save(view, "settings-\(section.rawValue)-on", to: output, size: CGSize(width: 780, height: section == .levels ? 1500 : 1000))
+        }
+        model.settings.values.island.isOn = false
         await model.updates.check()
         let about = SettingsNavigation()
         about.section = .about

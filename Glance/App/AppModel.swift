@@ -13,6 +13,7 @@ final class AppModel {
     let identities: IdentityStore
     let places: PlacesMonitor
     let coordinator: UnlockCoordinator
+    let island: IslandServices
     @ObservationIgnored let notch: NotchController
     @ObservationIgnored let edgeLight = EdgeLightController()
 
@@ -58,6 +59,7 @@ final class AppModel {
         identities = IdentityStore(vault: vault)
         places = PlacesMonitor(settings: settings)
         notch = NotchController(settings: settings)
+        island = IslandServices(settings: settings, notch: notch)
         coordinator = UnlockCoordinator(
             settings: settings, session: session, identities: identities, history: history,
             places: places, permissions: permissions, scanner: FaceScanner()
@@ -91,6 +93,7 @@ final class AppModel {
         coordinator.onScanEnded = { [weak self] in self?.edgeLight.hide() }
         coordinator.onLockChange = { [weak self] locked in
             self?.notch.setLocked(locked)
+            self?.island.setLocked(locked)
             self?.edgeLight.setOnLockScreen(locked)
             if !locked {
                 self?.permissions.refresh()
@@ -106,6 +109,7 @@ final class AppModel {
         applyAppearance()
         coordinator.start()
         schedulePauseEnd()
+        island.update()
         updates.checkIfDue(enabled: settings.values.checkForUpdates)
         guard settings.values.onboardingComplete else { return }
         Task {
@@ -121,6 +125,7 @@ final class AppModel {
         if old.placesEnabled != new.placesEnabled || old.places != new.places { places.configure() }
         if old.pause != new.pause { schedulePauseEnd() }
         if old.showNotch, !new.showNotch { notch.show(.hidden) }
+        if old.island != new.island || old.notchStyle != new.notchStyle || old.notchSize != new.notchSize { island.update() }
         statusChanged()
     }
 

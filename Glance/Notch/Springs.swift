@@ -20,6 +20,8 @@ enum Springs {
         static let close = Curve(duration: 0.40, bounce: 0)
         static let content = Curve(duration: 0.38, bounce: 0.12)
         static let pop = Curve(duration: 0.34, bounce: 0.38)
+        /// Opening a page: goes about 8% too far, then settles.
+        static let page = Curve(duration: 0.44, bounce: 0.36)
     }
 
     /// 120 Hz on ProMotion displays; capped at the display's own rate elsewhere.
@@ -78,6 +80,7 @@ enum Springs {
         animation.fromValue = current
         animation.toValue = value
         animation.duration = duration
+        animation.fillMode = .backwards
         animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
         animation.preferredFrameRateRange = frameRate
         layer.add(animation, forKey: "fade." + keyPath)
@@ -116,6 +119,43 @@ enum Springs {
         layer.add(animation, forKey: nil)
     }
 
+    /// A push that springs back, for pressing a key at the end of its scale. Additive,
+    /// so holding the key stretches further and letting go releases everything.
+    static func kick(_ layer: CALayer, _ keyPath: String, by amount: CGFloat) {
+        guard !reduceMotion, amount != 0 else { return }
+        let animation = CAKeyframeAnimation(keyPath: keyPath), peak = 0.085, length = 0.62
+        animation.duration = length
+        animation.values = (0...74).map { i -> CGFloat in
+            let t = Double(i) / 74 * length
+            return amount * CGFloat(t / peak * exp(1 - t / peak) * (1 - t / length))
+        }
+        animation.isAdditive = true
+        animation.preferredFrameRateRange = frameRate
+        layer.add(animation, forKey: nil)
+    }
+
+    /// Content coming into focus or going out of it. The blur is drawn by the window
+    /// server through a private filter type; without it, things just fade.
+    static func blur(_ layer: CALayer, from: CGFloat, to: CGFloat, duration: TimeInterval = 0.28) {
+        guard !reduceMotion, let type = NSClassFromString("CAFilter") as? NSObject.Type,
+              let filter = type.perform(NSSelectorFromString("filterWithType:"), with: "gaussianBlur")?.takeUnretainedValue() as? NSObject else { return }
+        filter.setValue("focus", forKey: "name")
+        filter.setValue(to, forKey: "inputRadius")
+        set { layer.filters = [filter] }
+        let animation = CABasicAnimation(keyPath: "filters.focus.inputRadius")
+        animation.fromValue = from
+        animation.toValue = to
+        animation.duration = duration
+        animation.fillMode = .backwards
+        animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        animation.preferredFrameRateRange = frameRate
+        CATransaction.begin()
+        // A filter costs a little even at radius 0, so it goes as soon as it has done its work.
+        CATransaction.setCompletionBlock { if to == 0, layer.filters?.first as? NSObject === filter { set { layer.filters = nil } } }
+        layer.add(animation, forKey: "blur")
+        CATransaction.commit()
+    }
+
     static func set(_ change: () -> Void) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -137,10 +177,10 @@ enum Springs {
     private static func play(_ animation: CASpringAnimation, on layer: CALayer, key: String?, _ delay: TimeInterval) {
         animation.duration = animation.settlingDuration
         animation.preferredFrameRateRange = frameRate
-        if delay > 0 {
-            animation.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + delay
-            animation.fillMode = .backwards
-        }
+        // Holds the start value until the animation runs. Otherwise the first frame can
+        // be one where the layer is already at its end.
+        animation.fillMode = .backwards
+        if delay > 0 { animation.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + delay }
         layer.add(animation, forKey: key)
     }
 }

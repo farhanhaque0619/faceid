@@ -51,6 +51,7 @@ public struct Preferences: Codable, Sendable, Equatable {
     public var showNotch = true
     public var notchStyle = NotchStyle.original
     public var notchSize = NotchSize.standard
+    public var island = IslandPreferences()
     public var haptics = true
     public var authorizeAtLaunch = true
     public var appearance = AppearanceChoice.system
@@ -93,6 +94,7 @@ public struct Preferences: Codable, Sendable, Equatable {
         showNotch = read(.showNotch, d.showNotch)
         notchStyle = read(.notchStyle, d.notchStyle)
         notchSize = read(.notchSize, d.notchSize)
+        island = read(.island, d.island)
         haptics = read(.haptics, d.haptics)
         authorizeAtLaunch = read(.authorizeAtLaunch, d.authorizeAtLaunch)
         appearance = read(.appearance, d.appearance)

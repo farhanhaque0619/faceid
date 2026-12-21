@@ -81,6 +81,36 @@ Try each for a minute. Write down every unlock, not only the final state.
 - [ ] *Erase All Data* removes that folder and returns to setup.
 - [ ] Drag the app to the Trash and restart: login is normal, nothing is left running.
 
+## Dynamic Island
+
+Quit Alcove first, then turn on *Settings > Notch > Dynamic Island*.
+
+- [ ] Volume up, down and mute: the notch answers at once, no macOS display appears, and the sound really changes. Same for brightness.
+- [ ] Hold volume up at 100%: the notch stretches to the right and springs back. Hold it down at 0: to the left.
+- [ ] Option and Shift with a key: small steps. Option alone: System Settings opens, as without Glance.
+- [ ] AirPods connected: their symbol shows. A monitor without volume control: macOS answers the keys.
+- [ ] Hover: it opens, and closes shortly after leaving. Drag a slider out of the island: it stays open until you let go.
+- [ ] Swipe down, sideways, up. One swipe does one thing. A mouse wheel does nothing.
+- [ ] Click menu bar items right beside the notch, closed and during a volume change.
+- [ ] Plug in and unplug the charger. Turn Low Power Mode on and off.
+- [ ] A full-screen app: the notch hides, the volume keys still answer. Mission Control: it hides.
+- [ ] Take Accessibility away while it runs, with a second keyboard or Screen Sharing ready: typing and the pointer keep working, and Settings says what is missing.
+- [ ] Lock and unlock with a page open, with a volume change showing, and by face: only the face shows on the lock screen, and the plain notch is back afterwards.
+- [ ] Start Alcove again: Glance's island goes away by itself. Quit it: it comes back.
+- [ ] Play a song in Spotify: cover and waveform beside the notch, its name below for a moment. Hover: the player opens, the date page is to its left, the sliders to its right.
+- [ ] Play, pause, skip, drag the bar. Each does what it says, in the right app.
+- [ ] With Spotify playing, start a video in a browser: the notch changes to the video. Pause it: back to Spotify.
+- [ ] Choose a default source in Settings and by right-clicking the notch. With nothing playing, that app shows.
+- [ ] Shuffle with Spotify: macOS asks once, then it works.
+- [ ] The speaker button lists the outputs, and choosing one switches the sound. The island stays open meanwhile.
+- [ ] Two fingers sideways, on the player and on the closed notch: next and previous song, and the cover moves the same way. Swipe up on the closed notch: the song goes away until the next one.
+- [ ] Three fingers sideways on the open notch: the page turns with your fingers and the desktop stays. Right after closing it, and anywhere else, three fingers switch desktops as before. Up still opens Mission Control. Same after a cancelled swipe.
+- [ ] The same with *System Settings > Trackpad > More Gestures* set to four fingers, and off.
+- [ ] The dots turn pages by a click.
+- [ ] Date page: levels match the ones in Control Center. An iPhone nearby shows within a second and goes when it is switched off. Without any device the page is shorter.
+- [ ] Lock the Mac while music plays, and unlock by face: no song on the lock screen, and it is back afterwards.
+- [ ] `./scripts/island-check.sh` and `./scripts/media-check.sh` pass.
+
 ## Updates
 
 - [ ] `./scripts/update-check.sh` passes.

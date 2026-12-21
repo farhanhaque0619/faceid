@@ -2,7 +2,11 @@ import GlanceCore
 import SwiftUI
 
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case general, identities, security, camera, places, about
+    case general, identities, security, camera, places, island, media, levels, battery, about
+
+    static let groups: [(String?, [SettingsSection])] = [
+        (nil, [.general]), ("Face Unlock", [.identities, .security, .camera, .places]), ("Dynamic Island", [.island, .media, .levels, .battery]), (nil, [.about]),
+    ]
 
     var id: Self { self }
 
@@ -13,6 +17,10 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .security: "Security"
         case .camera: "Camera & Display"
         case .places: "Trusted Places"
+        case .island: "Notch"
+        case .media: "Now Playing"
+        case .levels: "Sound & Brightness"
+        case .battery: "Battery"
         case .about: "About"
         }
     }
@@ -24,6 +32,10 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .security: "lock.shield"
         case .camera: "camera"
         case .places: "mappin.and.ellipse"
+        case .island: "capsule.tophalf.filled"
+        case .media: "music.note"
+        case .levels: "speaker.wave.2"
+        case .battery: "battery.100percent"
         case .about: "info.circle"
         }
     }
@@ -40,8 +52,12 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(SettingsSection.allCases, selection: Binding(get: { navigation.section }, set: { if let new = $0 { navigation.section = new } })) { section in
-                Label(section.title, systemImage: section.symbol).tag(section)
+            List(selection: Binding(get: { navigation.section }, set: { if let new = $0 { navigation.section = new } })) {
+                ForEach(SettingsSection.groups, id: \.1) { title, sections in
+                    Section {
+                        ForEach(sections) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                    } header: { if let title { Text(title) } }
+                }
             }
             .frame(minWidth: 200)
             .navigationSplitViewColumnWidth(min: 200, ideal: 200, max: 240)
@@ -54,6 +70,10 @@ struct SettingsView: View {
                 case .security: SecuritySettings(model: model, onErased: onErased)
                 case .camera: CameraSettings(model: model)
                 case .places: PlacesSettings(model: model)
+                case .island: IslandSettings(model: model)
+                case .media: MediaSettings(model: model)
+                case .levels: LevelSettings(model: model)
+                case .battery: BatterySettings(model: model)
                 case .about: AboutSettings(model: model, openFaceLab: openFaceLab)
                 }
             }

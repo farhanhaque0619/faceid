@@ -16,6 +16,13 @@ https://github.com/Lakr233/SkyLightWindow, MIT License, Copyright (c) Lakr233
 `Glance/Notch/LockScreenSpace.swift` adapts its way of showing a window above
 the lock screen.
 
+## mediaremote-adapter by ungive
+
+https://github.com/ungive/mediaremote-adapter, BSD 3-Clause License
+
+The idea of reaching MediaRemote through the Perl that comes with macOS is from there.
+`MediaHelper/MediaHelper.m` was written from scratch and contains none of its code.
+
 ## InsightFace face recognition model
 
 https://github.com/deepinsight/insightface

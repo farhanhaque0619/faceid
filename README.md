@@ -42,6 +42,14 @@ for macOS 15 or later. [How to open it the first time](#install).
 - Can be limited to trusted places by Wi-Fi name or location.
 - Lights the edges of the screen when the room is too dark for the camera.
 - Lines up with [Alcove](https://tryalcove.com)'s wider notch, if you use that app.
+- **Dynamic Island** (off until you turn it on): the notch shows volume, brightness,
+  keyboard light and battery in place of the macOS displays, and opens by hover or swipe
+  to a page with the date, the time and the batteries of your Mac, AirPods, Magic
+  accessories and an iPhone nearby, and to one with sliders.
+- **Now Playing** in the same notch: the cover and a waveform while something plays, and a
+  player as the middle page. It follows whatever starts playing in any app, and
+  goes back to a default source you choose. Two fingers sideways change the song, three
+  change the page. More is planned, see [docs/ALCOVE-CHECKLIST.md](docs/ALCOVE-CHECKLIST.md).
 - Updates itself when you press a button, and installs only what is signed.
 - Works with the lid closed and an external camera, on Macs with and without a
   notch, on Apple silicon and Intel, from macOS 15.
@@ -51,6 +59,9 @@ for macOS 15 or later. [How to open it the first time](#install).
 The code lives here. The downloads are in a public repository of their own,
 [glance-releases](https://github.com/farhanhaque0619/glance-releases), so that anyone
 with the link can get the app.
+
+**The download is still version 1.1.0, which is face unlock without the Dynamic Island.** For
+the version described here, [build it yourself](#build-and-run).
 
 1. Open `Glance.dmg` and drag Glance to Applications.
 2. Open Glance. macOS says it can't check the app, because Glance isn't notarized by
@@ -71,6 +82,9 @@ Without Xcode, the Command Line Tools are enough:
 ./scripts/test.sh                 # unit tests
 ./scripts/unlock-check.sh         # the unlock rules against a simulated Mac
 ./scripts/update-check.sh         # the updater against damaged and forged versions
+./scripts/island-check.sh         # clicks, permissions, hangs and idle cost of the island
+./scripts/media-check.sh          # Now Playing with two silent stand-in players
+./scripts/island-shots.sh         # every island state and movement, in build/island
 ./scripts/pipeline-check.sh       # camera-to-verdict check on synthetic heads
 ./scripts/snapshots.sh            # every screen as a PNG, in build/snapshots
 ```
@@ -225,7 +239,8 @@ clean up because there never were any. You can also remove Glance from the lists
 | Permission | Why | Without it |
 | --- | --- | --- |
 | Camera | To see your face, only during a scan or a preview you opened | No face unlock |
-| Accessibility | To type at the lock screen | No face unlock |
+| Accessibility | To type at the lock screen, and to answer the volume and brightness keys when Dynamic Island is on | No face unlock, and the keys stay with macOS |
+| Automation of Spotify or Music | Only for the shuffle button, which these two offer to scripts alone. macOS asks when you first press it | No shuffle |
 | Location | Only for trusted places; macOS counts Wi-Fi names as location | Trusted places refuses to unlock |
 
 **Network:** none, until you press *Check for Updates* or turn on the daily check,
@@ -250,7 +265,57 @@ Glance.
 One more private function, in `login.framework`, locks the screen for the "Lock
 Screen and Try It" button. Without it, the display is put to sleep instead.
 
-**Next to Alcove.** Alcove covers the notch with a wider one while the Mac is locked.
+![The Dynamic Island: closed, volume, mute, brightness, keyboard light, charging, both pages and face unlock, in two sets of options](docs/images/island-states.png)
+
+![Now Playing: a new song, beside the notch, paused, a long name, the player playing and paused, with and without a notch](docs/images/now-playing.png)
+
+**Private functions of the Dynamic Island.** Each sits behind one small type. If macOS
+drops one, that feature goes and the rest stays.
+
+| What | For | If it disappears |
+| --- | --- | --- |
+| `DisplayServices` | Display brightness | The brightness keys go back to macOS |
+| `KeyboardBrightnessClient` | Keyboard light | No keyboard slider or display |
+| `SLSCopyManagedDisplaySpaces` | Noticing full-screen apps | The notch stays visible in full screen |
+| `CAFilter` | Blur while pages open | They fade without a blur |
+| `IOPSCopyPowerSourcesByType` | Batteries of AirPods and accessories | They are missing from the date page |
+| `SFRemoteHotspotSession` | Battery of an iPhone nearby | It is missing from the date page |
+| Fields of swipe events | Turning pages with three fingers | Three fingers switch desktops again. The dots still turn pages |
+| `MediaRemote` | What is playing, and play, pause, skip and seek | No Now Playing. Settings says so |
+
+**Now Playing.** Since macOS 15.4, `MediaRemote` answers only processes of macOS itself.
+So Glance starts the Perl that comes with macOS and has it load a small library,
+`MediaHelper/MediaHelper.m`. It reports changes as they happen, in about 0.1 s, and takes
+about 0.04% of one core and 6 MB while something plays. It ends with Glance, and sends
+nothing off the Mac. The waveform is made up; Glance never listens to your sound.
+
+macOS gives every command to the app it considers active, even one meant for another. To
+pause a player in the background, the helper makes that player the active one for a
+fraction of a second and then puts macOS's own choice back. If the helper were killed in just that moment,
+the next one repairs it. `media-check.sh` tries exactly that.
+
+**The keys.** With Dynamic Island on, an event tap receives the volume, brightness and
+keyboard light keys before macOS. It asks for that kind of event only, so what you type
+never passes through it. It runs apart from the rest of the app, stops when the
+permission is taken away, and gives up after three stalls rather than risk your keyboard.
+
+**Three fingers.** macOS switches desktops with a sideways swipe of three fingers and has no
+way for an app to borrow it. So while the notch is open, and only then, a second event
+tap takes that swipe out. It sees trackpad gestures, not keys or clicks, and lets
+swipes up and down through to Mission Control.
+
+**Other devices' batteries** are read when the notch opens, without a permission, an account
+or the internet. An iPhone or cellular iPad comes from the list behind Personal Hotspot in the
+Wi-Fi menu. macOS passes its level on in only four steps, 20, 50, 75 and 100, so Glance
+writes "~50%". An iPad without cellular and an Apple Watch aren't in that list. Glance
+only looks at it, and never turns a hotspot on.
+
+**If Glance hangs at the lock screen,** a separate thread notices within about 8 seconds
+and ends it, and macOS removes its window. Its windows can't take the keyboard at any
+time, and clicks beside the notch go to whatever is there.
+
+**Next to Alcove.** While Alcove or another notch app runs, the Dynamic Island stays off by
+itself and only face unlock uses the notch. Alcove covers the notch with a wider one while the Mac is locked.
 *Settings > Camera & Display > Width > Match Alcove* gives Glance the same width, so it
 opens straight down from Alcove's edges. The sizes (294 x 38 points on a 220 x 38 point
 notch) were measured from a screenshot of Alcove 1.7.11, which draws in front of Glance.
@@ -331,7 +396,10 @@ Glance/Capture        Camera session, device choice
 Glance/Recognition    Vision, alignment, Core ML, one scan from start to verdict
 Glance/Unlock         Lock state, the coordinator, the only code that types
 Glance/Vault          Key stores, session, identities, password check
-Glance/Notch          Springs, the island, the lock screen space
+Glance/Notch          Springs, the island, its pages, the lock screen space
+Glance/Media          What is playing: the helper's other end, covers, the waveform
+MediaHelper           The library that Perl loads
+Glance/Island         Keys, swipes, sound, brightness, batteries, full screen, the watchdog
 Glance/EdgeLight      The light around the screen
 Glance/Places         Wi-Fi and location
 Glance/Onboarding, Settings, FaceLab, App

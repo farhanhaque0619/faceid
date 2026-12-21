@@ -52,15 +52,19 @@ final class LockScreenSpace {
 }
 
 /// A clear panel that never takes focus, for the notch and the edge light.
+///
+/// With `isInteractive`, clicks on what is drawn come here and clicks on clear parts
+/// go to whatever is behind. The window server does this by itself, but only as long as
+/// `ignoresMouseEvents` is never set, not even to false.
 final class OverlayPanel: NSPanel {
     private var isInLockScreenSpace = false
 
-    init(size: CGSize, level: Int, content: NSView) {
+    init(size: CGSize, level: Int, content: NSView, isInteractive: Bool = false) {
         super.init(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
-        ignoresMouseEvents = true
+        if !isInteractive { ignoresMouseEvents = true }
         isMovable = false
         hidesOnDeactivate = false
         isReleasedWhenClosed = false

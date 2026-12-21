@@ -1,4 +1,5 @@
 import AppKit
+import GlanceCore
 import QuartzCore
 
 /// Glance's little face: two eyes that look around while searching, blink to ask

@@ -20,14 +20,21 @@ CORE_SOURCES="$ROOT/Packages/GlanceCore/Sources/GlanceCore"
 APP_FLAGS=(-swift-version 6 -default-isolation MainActor -enable-upcoming-feature NonisolatedNonsendingByDefault
   -parse-as-library -module-name Glance)
 
+# For builds that aren't optimized as a whole, which would otherwise use one core.
+JOBS="$(sysctl -n hw.perflevel0.logicalcpu 2>/dev/null || sysctl -n hw.ncpu)"
+
 # compile_core <arch> <output dir> <extra swiftc flags...>
 compile_core() {
   local arch="$1" out="$2"; shift 2
   mkdir -p "$out"
+  # Nothing to do if this folder already has it, built from the same files the same way.
+  if [[ -f "$out/libGlanceCore.a" && "$(cat "$out/core-flags" 2>/dev/null)" == "$arch $SDK $*" && -z "$(find "$CORE_SOURCES" -newer "$out/libGlanceCore.a")" ]]; then return 0; fi
+  rm -f "$out/core-flags"
   swiftc -swift-version 6 -target "$arch-apple-macos$DEPLOYMENT_TARGET" -sdk "$SDK" \
     -parse-as-library -module-name GlanceCore -whole-module-optimization "$@" \
     -emit-module -emit-module-path "$out/GlanceCore.swiftmodule" \
     -emit-library -static -o "$out/libGlanceCore.a" "$CORE_SOURCES"/*.swift
+  echo "$arch $SDK $*" > "$out/core-flags"
 }
 
 # signing_identity <keychain>: the fingerprint of the certificate made by make-keys.sh

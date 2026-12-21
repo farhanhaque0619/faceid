@@ -2,21 +2,6 @@ import AppKit
 import GlanceCore
 import os
 
-/// What the notch shows.
-enum NotchPhase: Equatable {
-    case hidden
-    /// The small resting pill on the lock screen; hovering it starts a scan.
-    case resting
-    case looking
-    case comparing
-    /// Recognized; waiting for a blink or a small turn.
-    case awaitingLiveness
-    /// Password typed, waiting for macOS to unlock.
-    case unlocking
-    case success
-    case failure(String)
-}
-
 /// Why face unlock isn't available right now, most important first.
 enum Readiness: Equatable {
     case ready

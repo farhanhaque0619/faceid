@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onStatusChange = { [weak statusItem] in statusItem?.refresh() }
         model.onNeedsPassword = { [weak self] in self?.showPassword() }
         statusItem.onOpenSettings = { [weak self] in self?.showSettings($0) }
+        model.notch.onOpenSettings = { [weak self] in self?.showSettings(.island) }
         statusItem.onOpenSetup = { [weak self] in self?.showSetup() }
         statusItem.onEnterPassword = { [weak self] in self?.showPassword() }
         model.start()

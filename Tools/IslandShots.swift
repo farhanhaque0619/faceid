@@ -1,0 +1,296 @@
+// Shows the real island view in a window behind the desktop and captures that window,
+// so pictures contain exactly what macOS composes: springs, blur, masks and SwiftUI.
+// Touches no hardware and no settings. Run by scripts/island-shots.sh.
+import AppKit
+import GlanceCore
+import SwiftUI
+
+@main
+enum IslandShots {
+    private typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+    /// Only used on our own window, which needs no permission. Gone from the SDK, still in the system.
+    private static let capture = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage").map { unsafeBitCast($0, to: Capture.self) }
+    private static let output = URL(filePath: CommandLine.arguments[1], directoryHint: .isDirectory)
+    private static var view: IslandView!
+    private static var window: NSWindow!
+
+    static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        Task {
+            do { try await run() } catch {
+                print("Couldn't finish: \(error)")
+                exit(1)
+            }
+            exit(0)
+        }
+        app.run()
+    }
+
+    private static func attach(_ anchor: IslandAnchor, _ preferences: IslandPreferences = .init()) async {
+        window?.orderOut(nil)
+        view = IslandView(frame: CGRect(origin: .zero, size: IslandView.size))
+        view.anchor = anchor
+        view.preferences = preferences
+        let model = IslandPagesModel()
+        model.battery = .init(percentage: 80, isPluggedIn: true, isCharging: true, minutesLeft: 48)
+        model.devices = devices
+        view.isDatePageCompact = devices.isEmpty
+        model.levels = [.sound: LevelReading(kind: .sound, value: 0.45, symbol: "airpodspro"), .display: LevelReading(kind: .display, value: 0.8), .keyboard: LevelReading(kind: .keyboard, value: 0.3)]
+        if let media = sampleMedia {
+            model.media = media
+            model.pages = IslandPage.allCases
+            view.cover = media.cover
+        }
+        view.makePage = { page, metrics in AnyView(IslandPageView(page: page, model: model, metrics: metrics)) }
+        let panel = NSPanel(contentRect: CGRect(origin: .zero, size: IslandView.size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        // Below the desktop picture: composed, but never seen.
+        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+        panel.contentView = view
+        if let screen = NSScreen.main { panel.setFrameOrigin(CGPoint(x: screen.frame.midX - 320, y: screen.frame.midY)) }
+        panel.orderFrontRegardless()
+        panel.displayIfNeeded()
+        window = panel
+        await nap(0.12)
+    }
+
+    private static let phone = DeviceBattery(phone: "", id: "p", model: "iPhone17,1", percentage: 50)!
+    private static let accessories = [
+        DeviceBattery(id: "a", name: "AirPods", kind: .headphones, symbol: "airpodspro", percentage: 100, isCharging: true),
+        DeviceBattery(id: "c", name: "Case", kind: .chargingCase, symbol: "airpodspro.chargingcase.wireless", percentage: 77),
+        DeviceBattery(id: "t", name: "Trackpad", kind: .trackpad, symbol: "rectangle.and.hand.point.up.left.fill", percentage: 18),
+    ]
+    private static var devices = [phone] + accessories
+
+    /// Pages up close, at full resolution, on the notch of this Mac and on others.
+    private static func closeUps(_ notch: IslandAnchor) async throws {
+        guard let defaults = UserDefaults(suiteName: FileManager.default.temporaryDirectory.appending(path: "glance-shots-\(UUID().uuidString)").path) else { return }
+        let settings = SettingsStore(defaults: defaults)
+        sampleMedia = MediaService(settings: settings, notch: NotchController(settings: settings), bridge: bridge)
+        let song = play("Sonnentanz - Sun Don't Shine", "Klangkarussell", hue: 0.55)
+        var images: [CGImage?] = []
+        for (anchor, some) in [(notch, [phone] + accessories), (IslandAnchor(size: CGSize(width: 185, height: 32), hasNotch: true), [phone, accessories[0]]), (.pill, [])] {
+            devices = some
+            await attach(anchor)
+            for scene in [IslandScene.media(song), .page(.nowPlaying), .page(.overview), .page(.controls)] {
+                view.show(scene)
+                await nap(0.9)
+                images.append(shot())
+            }
+        }
+        try sheet(images, columns: 4, "close.png", anchor: notch, scale: 2, crop: CGSize(width: 410, height: 200))
+        devices = [phone] + accessories
+        sampleMedia = nil
+    }
+
+    /// Two songs, as if the helper had sent them.
+    private static var sampleMedia: MediaService?
+    private static var bridge = MediaBridge(library: nil)
+
+    private static func cover(_ hue: CGFloat) -> CGImage? {
+        let context = CGContext(data: nil, width: 300, height: 300, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        guard let context, let gradient = CGGradient(colorsSpace: nil, colors: [NSColor(hue: hue, saturation: 0.85, brightness: 1, alpha: 1).cgColor, NSColor(hue: hue + 0.14, saturation: 0.9, brightness: 0.35, alpha: 1).cgColor] as CFArray, locations: nil) else { return nil }
+        context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 300, y: 300), options: [])
+        context.setFillColor(CGColor(gray: 1, alpha: 0.85))
+        context.fillEllipse(in: CGRect(x: 95, y: 95, width: 110, height: 110))
+        return context.makeImage()
+    }
+
+    private static func play(_ title: String, _ artist: String, hue: CGFloat, playing: Bool = true) -> MediaGlance {
+        var source = MediaSource(
+            id: "sample:1", bundleID: "com.apple.Music", name: "Music", isPlaying: playing, title: title, artist: artist, duration: 216, elapsed: 61,
+            timestamp: Date().timeIntervalSince1970, artwork: "cover \(hue)"
+        )
+        source.isExplicit = title.count > 20
+        if let picture = cover(hue) { bridge.onArtwork?("cover \(hue)", picture) }
+        bridge.onSources?([source], nil)
+        var glance = MediaGlance(source)
+        glance.artwork = "cover \(hue)"
+        view?.cover = sampleMedia?.cover
+        return glance
+    }
+
+    private static func mediaShots(_ notch: IslandAnchor) async throws {
+        guard let defaults = UserDefaults(suiteName: FileManager.default.temporaryDirectory.appending(path: "glance-shots-\(UUID().uuidString)").path) else { return }
+        let settings = SettingsStore(defaults: defaults)
+        sampleMedia = MediaService(settings: settings, notch: NotchController(settings: settings), bridge: bridge)
+        var images: [CGImage?] = []
+        for anchor in [notch, .pill] {
+            var song = play("First Light", "The Placeholders", hue: 0.55)
+            await attach(anchor)
+            for scene in [IslandScene.peek(song), .media(song)] {
+                view.show(scene)
+                await nap(1)
+                images.append(shot())
+            }
+            song = play("First Light", "The Placeholders", hue: 0.55, playing: false)
+            view.show(.media(song))
+            await nap(1)
+            images.append(shot())
+            song = play("A Rather Long Title That Will Not Fit Beside Any Notch", "Someone & the Others", hue: 0.02)
+            for scene in [IslandScene.peek(song), .page(.nowPlaying)] {
+                view.show(scene)
+                await nap(1)
+                images.append(shot())
+            }
+            _ = play("First Light", "The Placeholders", hue: 0.55, playing: false)
+            await nap(0.6)
+            images.append(shot())
+        }
+        try sheet(images, columns: 3, "media.png", anchor: notch)
+
+        // Opening from the song, as it happens, and one song turning into the next.
+        var film: [CGImage?] = []
+        func roll(_ count: Int) async {
+            for _ in 0..<count {
+                film.append(shot())
+                await nap(0.03)
+            }
+        }
+        var song = play("First Light", "The Placeholders", hue: 0.55)
+        await attach(notch)
+        view.show(.media(song))
+        await nap(0.8)
+        view.show(.page(.nowPlaying))
+        await roll(9)
+        await nap(0.5)
+        view.show(.media(song))
+        await roll(6)
+        song = play("Another One", "Trio", hue: 0.3)
+        view.show(.peek(song))
+        await roll(9)
+        try sheet(film, columns: 3, "media-film.png", anchor: notch)
+        sampleMedia = nil
+    }
+
+    private static func nap(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
+
+    private static func shot() -> CGImage? {
+        CATransaction.flush()
+        // Only this window, without its frame or shadow, at full resolution.
+        guard let live = capture?(.null, 1 << 3, UInt32(window.windowNumber), 1 << 0 | 1 << 3)?.takeRetainedValue(),
+              let copy = CGContext(
+                  data: nil, width: live.width, height: live.height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return nil }
+        // The picture keeps following the window until it is drawn somewhere.
+        copy.draw(live, in: CGRect(x: 0, y: 0, width: live.width, height: live.height))
+        return copy.makeImage()
+    }
+
+    private static func sheet(_ images: [CGImage?], columns: Int, _ name: String, anchor: IslandAnchor, scale: CGFloat = 1, crop: CGSize? = nil) throws {
+        let whole = IslandView.size, size = CGSize(width: whole.width * scale, height: whole.height * scale), rows = (images.count + columns - 1) / columns
+        let cell = crop.map { CGSize(width: $0.width * scale, height: $0.height * scale) } ?? CGSize(width: size.width - 130, height: size.height - 60)
+        guard let context = CGContext(
+            data: nil, width: Int(cell.width) * columns, height: Int(cell.height) * rows, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return }
+        context.interpolationQuality = .high
+        for (i, image) in images.enumerated() {
+            let box = CGRect(x: CGFloat(i % columns) * cell.width, y: CGFloat(rows - 1 - i / columns) * cell.height, width: cell.width - 3, height: cell.height - 3)
+            context.saveGState()
+            context.clip(to: box)
+            let colors = [CGColor(red: 0.30, green: 0.42, blue: 0.62, alpha: 1), CGColor(red: 0.80, green: 0.64, blue: 0.68, alpha: 1)] as CFArray
+            if let gradient = CGGradient(colorsSpace: nil, colors: colors, locations: nil) {
+                context.drawLinearGradient(gradient, start: CGPoint(x: box.minX, y: box.minY), end: CGPoint(x: box.minX, y: box.maxY), options: [])
+            }
+            if let image { context.draw(image, in: CGRect(x: box.midX - size.width / 2, y: box.maxY - size.height, width: size.width, height: size.height)) }
+            context.restoreGState()
+        }
+        guard let picture = context.makeImage() else { return }
+        try NSBitmapImageRep(cgImage: picture).representation(using: .png, properties: [:])?.write(to: output.appending(path: name))
+    }
+
+    private static func run() async throws {
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let notch = IslandAnchor(size: CGSize(width: 220, height: 38), hasNotch: true)
+        try await closeUps(notch)
+        if CommandLine.arguments.contains("close") { return }
+        let charging = IslandNotice(kind: .battery, title: "Charging", detail: "80%", symbol: "battery.100percent.bolt", tint: .green)
+        let low = IslandNotice(kind: .battery, title: "Low Battery", detail: "20%", symbol: "battery.25percent", tint: .red)
+
+        for (anchor, name) in [(notch, "states-notch.png"), (.pill, "states-pill.png")] {
+            var images: [CGImage?] = []
+            var plain = IslandPreferences(), full = IslandPreferences()
+            full.sound.style = .decibel
+            full.sound.showsPercentage = true
+            full.display.style = .glow
+            full.display.hidesLabel = true
+            full.showsOutline = true
+            plain.sound.showsPercentage = false
+            for preferences in [plain, full] {
+                await attach(anchor, preferences)
+                for scene in [
+                    IslandScene.idle, .level(LevelReading(kind: .sound, value: 0.6, symbol: "airpodspro")), .level(LevelReading(kind: .sound, value: 0.6, isMuted: true)),
+                    .level(LevelReading(kind: .display, value: 0.8)), .level(LevelReading(kind: .keyboard, value: 0.2)),
+                    .notice(preferences.showsOutline ? low : charging), .page(.overview), .page(.controls), .scan(.looking),
+                ] {
+                    view.show(scene)
+                    await nap(1)
+                    images.append(shot())
+                }
+            }
+            try sheet(images, columns: 3, name, anchor: anchor)
+        }
+
+        // Opening, then turning a page, then closing, as it happens.
+        await attach(notch)
+        view.show(.idle)
+        await nap(0.5)
+        var film: [CGImage?] = []
+        func roll(_ count: Int) async {
+            for _ in 0..<count {
+                film.append(shot())
+                await nap(0.03)
+            }
+        }
+        view.show(.page(.overview))
+        await roll(9)
+        await nap(0.5)
+        view.show(.page(.controls))
+        await roll(6)
+        await nap(0.5)
+        view.show(.idle)
+        await roll(6)
+        // The stretch at full volume.
+        view.show(.level(LevelReading(kind: .sound, value: 1)))
+        await nap(0.8)
+        var overshoot = Overshoot()
+        for i in 0..<3 { view.kick(by: overshoot.press(direction: 1, at: Double(i) * 0.03)) }
+        await roll(6)
+        try sheet(film, columns: 3, "film.png", anchor: notch)
+
+        try await mediaShots(notch)
+        try await measure(notch)
+    }
+
+    /// Width and height of the opaque shape over time.
+    private static func measure(_ notch: IslandAnchor) async throws {
+        func extent() -> CGSize {
+            guard let image = shot(), let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return .zero }
+            let scale = CGFloat(image.width) / IslandView.size.width, row = image.bytesPerRow, middle = image.width / 2
+            // Alpha is the last byte of each pixel in the window server's format.
+            let y = Int(20 * scale), width = (0..<image.width).count { bytes[y * row + $0 * 4 + 3] > 127 }
+            let height = (0..<image.height).count { bytes[$0 * row + middle * 4 + 3] > 127 }
+            return CGSize(width: CGFloat(width) / scale, height: CGFloat(height) / scale)
+        }
+        await attach(notch)
+        view.show(.idle)
+        await nap(0.6)
+        let closed = extent()
+        view.show(.page(.overview))
+        let start = CACurrentMediaTime()
+        var samples: [(Double, CGSize)] = []
+        while CACurrentMediaTime() - start < 1.2 {
+            samples.append((CACurrentMediaTime() - start, extent()))
+            await nap(0.004)
+        }
+        let settled = samples.last?.1 ?? .zero, peak = samples.max { $0.1.height < $1.1.height } ?? (0, .zero)
+        print(String(format: "closed %.0f x %.0f, opened %.0f x %.0f", closed.width, closed.height, settled.width, settled.height))
+        print(String(format: "peak %.0f x %.0f at %.2f s: %.1f%% past the end in height", peak.1.width, peak.1.height, peak.0, 100 * (peak.1.height - settled.height) / (settled.height - closed.height)))
+        print("samples: \(samples.count)")
+    }
+}

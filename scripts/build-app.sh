@@ -65,8 +65,10 @@ if [[ "$SIGN_IDENTITY" != "-" && -n "${PROVISIONING_PROFILE:-}" ]]; then
   sed -e "s|\$(AppIdentifierPrefix)|$team.|" -e "s|\$(PRODUCT_BUNDLE_IDENTIFIER)|$BUNDLE_ID|" "$ROOT/Glance/Glance.entitlements" > "$ENTITLEMENTS"
 fi
 # Apple's timestamps are only of use with a Developer ID.
+# The media helper is loaded by another program, so it is a file of its own.
 signing=(--timestamp); [[ "$SIGN_IDENTITY" != "-" && -z "${SIGN_KEYCHAIN:-}" ]] || signing=(--timestamp=none)
 [[ -z "${SIGN_KEYCHAIN:-}" ]] || signing+=(--keychain "$SIGN_KEYCHAIN")
+"$ROOT/scripts/build-media-helper.sh" "$APP/Contents/Frameworks/libGlanceMedia.dylib" "${signing[@]}" --sign "$SIGN_IDENTITY"
 codesign --force --options runtime "${signing[@]}" --entitlements "$ENTITLEMENTS" --sign "$SIGN_IDENTITY" "$APP"
 codesign --verify --strict "$APP"
 echo "Built $APP ($(lipo -archs "$APP/Contents/MacOS/Glance"), version $VERSION)"
