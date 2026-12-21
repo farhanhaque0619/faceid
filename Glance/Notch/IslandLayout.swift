@@ -15,10 +15,19 @@ struct IslandAnchor: Equatable {
         self.hasNotch = hasNotch
     }
 
+    /// How far down the camera housing reaches. macOS gives it in whole points, and in a scaled
+    /// resolution the housing can reach part of a point further: on a 14-inch MacBook Pro at
+    /// 1800 x 1169 it says 38 and the housing reaches about 38.5, so it showed below the island
+    /// as a thin black lip. The menu bar is made tall enough to clear it, so the island ends
+    /// where the menu bar ends, never more than a point below what macOS says.
+    static func housingHeight(inset: CGFloat, menuBar: CGFloat) -> CGFloat {
+        menuBar >= inset && menuBar <= inset + 1 ? menuBar : inset + 1
+    }
+
     init(screen: NSScreen, preferences: IslandPreferences = IslandPreferences()) {
         let inset = screen.safeAreaInsets.top
         if inset > 0, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
-            self.init(size: CGSize(width: screen.frame.width - left.width - right.width, height: inset), hasNotch: true)
+            self.init(size: CGSize(width: screen.frame.width - left.width - right.width, height: Self.housingHeight(inset: inset, menuBar: screen.frame.maxY - screen.visibleFrame.maxY)), hasNotch: true)
         } else if preferences.simulatesNotch {
             let menuBar = screen.frame.maxY - screen.visibleFrame.maxY
             self.init(size: CGSize(width: 190, height: menuBar > 10 ? menuBar : 24), hasNotch: true)
