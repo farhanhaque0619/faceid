@@ -6,8 +6,8 @@ import IOKit.pwr_mgt
 /// touched the Mac for a while.
 ///
 /// It stays away while another app keeps the display on, as for a film, a call or a
-/// presentation, and while a full-screen app is in front. Off, or without music, nothing
-/// runs. Otherwise it wakes up once at the time it would be due.
+/// presentation. It does come over a full-screen app, which is how many people work. Off,
+/// or without music, nothing runs. Otherwise it wakes up once at the time it would be due.
 final class PlayerSaver {
     private let media: MediaService
     private let player: FullScreenPlayer
@@ -45,7 +45,7 @@ final class PlayerSaver {
         if next == nil { look(after: SaverRule.wait(idle: Self.idleTime(), after: limit)) }
     }
 
-    private var limit: TimeInterval { TimeInterval(settings.values.island.media.idleMinutes * 60) }
+    private var limit: TimeInterval { settings.values.island.media.idleTime }
 
     private func look(after time: TimeInterval) {
         next?.invalidate()
@@ -58,8 +58,7 @@ final class PlayerSaver {
     private func look() {
         next = nil
         let idle = Self.idleTime(), screen = NSScreen.main ?? NSScreen.screens.first
-        let isFullScreen = screen?.displayID.map { FullScreen.displays().contains($0) } ?? false
-        if SaverRule.mayOpen(idle: idle, after: limit, isPlaying: media.current?.isPlaying == true, isLocked: isLocked, isDisplayHeld: Self.isDisplayHeld(), isFullScreen: isFullScreen, isBusy: isBusy()) {
+        if SaverRule.mayOpen(idle: idle, after: limit, isPlaying: media.current?.isPlaying == true, isLocked: isLocked, isDisplayHeld: Self.isDisplayHeld(), isBusy: isBusy()) {
             player.open(on: screen, asSaver: true, keepsDisplayOn: settings.values.island.media.keepsDisplayOn)
         } else if idle < limit {
             look(after: SaverRule.wait(idle: idle, after: limit))

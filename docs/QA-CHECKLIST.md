@@ -118,7 +118,7 @@ Quit Alcove first, then turn on *Settings > Notch > Dynamic Island*.
 - [ ] Timer: start, add time, pause, let it end with a full-screen app in front, with the Mac locked, and across a restart of Glance. It rings, and a click, a swipe up or the page end it.
 - [ ] Mute the microphone: a red microphone shows beside the notch, also next to a song and a timer. In a full-screen call it shows, in a full-screen film it doesn't. Muting in the call app alone doesn't count, as that isn't the device.
 - [ ] Focus: change the times on the page and in Settings, start it, skip to the break and back, let a part end with the Mac awake and asleep. Green while resting, orange while working.
-- [ ] Screen saver after 1 minute: it opens while music plays and nobody touches the Mac, and any key, click or movement closes it. Not during a video, a call or a full-screen app, and not when the music is paused.
+- [ ] Screen saver after 30 seconds: it opens while music plays and nobody touches the Mac, also over a full-screen app, and any key, click or movement closes it. Not during a video or a call, and not when the music is paused.
 - [ ] Shortcuts: each one does what it says, in Finder, Safari, Xcode and Terminal, and none of those apps loses a shortcut of its own. Typing a new one refuses Command-Q, Control-Command-F and one of macOS's.
 - [ ] Keep awake: the display stays on past its usual time. Mute: a call or a recording hears nothing, and quitting Glance turns the microphone on again.
 - [ ] `./scripts/island-check.sh` and `./scripts/media-check.sh` pass. The second one takes over the play key for a minute, so nobody may be listening to anything.

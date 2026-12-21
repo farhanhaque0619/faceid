@@ -213,12 +213,12 @@ struct MediaSettings: View {
                     }
                     Toggle(isOn: $model.preferences.island.media.opensWhenIdle) {
                         Text("Use it as a screen saver")
-                        Text("Opens by itself while music plays and nobody touches your Mac. Any key or movement closes it. It stays away during films, calls and full-screen apps.")
+                        Text("Opens by itself while music plays and nobody touches your Mac, also over a full-screen app. Any key or movement closes it. It stays away while another app keeps the display on, as for a film, a call or a presentation.")
                     }
                     if options.opensWhenIdle {
-                        ValueSlider("After", value: Binding(
-                            get: { Double(model.settings.values.island.media.idleMinutes) }, set: { model.settings.values.island.media.idleMinutes = Int($0) }
-                        ), in: 1...30, step: 1) { "\(Int($0)) min" }
+                        Picker("After", selection: $model.preferences.island.media.idleTime) {
+                            ForEach(IslandPreferences.Media.idleChoices, id: \.self) { Text($0 < 60 ? "\(Int($0)) seconds" : $0 == 60 ? "1 minute" : "\(Int($0 / 60)) minutes").tag($0) }
+                        }
                         Toggle(isOn: $model.preferences.island.media.keepsDisplayOn) {
                             Text("Keep the display on meanwhile")
                             Text("Your Mac then doesn\u{2019}t lock itself while the screen saver shows. Without this, the display goes dark when it always does.")

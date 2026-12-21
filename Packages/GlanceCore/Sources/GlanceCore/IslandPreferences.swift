@@ -83,7 +83,7 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
     }
 
     public struct Media: Codable, Sendable, Equatable {
-        public static let lingerRange = 0.0...30.0, peekRange = 1.0...6.0, heightRange = 0.35...0.8, idleRange = 1...30
+        public static let lingerRange = 0.0...30.0, peekRange = 1.0...6.0, heightRange = 0.35...0.8, idleRange = 30.0...1800.0
         public enum Wave: String, Codable, CaseIterable, Sendable {
             case cover, white
             public var title: String { self == .cover ? "Cover colors" : "White" }
@@ -101,10 +101,13 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
         public var bar = Wave.white
         /// The full-screen player as a screen saver, while music plays and nobody touches the Mac.
         public var opensWhenIdle = false
-        public var idleMinutes = 3
+        /// Seconds without input before it opens.
+        public var idleTime = 180.0
+        public static let idleChoices: [TimeInterval] = [30, 60, 120, 180, 300, 600, 900, 1800]
         /// Without this, the display goes dark when it always does.
         public var keepsDisplayOn = false
         public var showsOnLockScreen = true
+        private enum Before: String, CodingKey { case idleMinutes }
         /// Where the lock screen's player is, from the top (0) to the bottom (1).
         public var lockScreenHeight = 0.68
         public init() {}
@@ -121,7 +124,11 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
             c.read(.bar, &bar)
             c.read(.leftButton, &leftButton)
             c.read(.opensWhenIdle, &opensWhenIdle)
-            c.read(.idleMinutes, &idleMinutes, in: Self.idleRange)
+            c.read(.idleTime, &idleTime, in: Self.idleRange)
+            // 1.5 and 1.6.0 counted whole minutes.
+            if !c.contains(.idleTime), let minutes = (try? decoder.container(keyedBy: Before.self).decodeIfPresent(Int.self, forKey: .idleMinutes)) ?? nil {
+                idleTime = min(max(Double(minutes) * 60, Self.idleRange.lowerBound), Self.idleRange.upperBound)
+            }
             c.read(.keepsDisplayOn, &keepsDisplayOn)
             c.read(.showsOnLockScreen, &showsOnLockScreen)
             c.read(.lockScreenHeight, &lockScreenHeight, in: Self.heightRange)

@@ -341,7 +341,8 @@ Control and Option while VoiceOver runs.
 
 **The screen saver** asks macOS how long ago the last key or movement was, not what it was,
 and checks once at the time it would be due. It doesn't open while another app keeps the
-display on, as video players and calls do, or while a full-screen app is in front.
+display on, as video players, calls and presentations do. A full-screen app alone doesn't
+keep it away.
 
 **The muted microphone** is a setting of the device, read and changed through CoreAudio
 without a permission. Glance never listens to it. It sees whether an app is using the

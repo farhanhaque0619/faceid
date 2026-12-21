@@ -55,7 +55,8 @@ final class FullScreenPlayer {
         window.hidesOnDeactivate = false
         window.becomesKeyOnlyIfNeeded = false
         window.level = level
-        window.collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle]
+        // As a screen saver it may have to come over another app's full-screen space.
+        window.collectionBehavior = asSaver ? [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle] : [.fullScreenAuxiliary, .ignoresCycle]
         window.isReleasedWhenClosed = false
         window.backgroundColor = .black
         window.animationBehavior = .none

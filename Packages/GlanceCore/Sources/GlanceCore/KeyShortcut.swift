@@ -82,8 +82,9 @@ public enum SaverRule {
     /// Until the next look. The Mac doesn't say when someone touched it, but how long ago.
     public static func wait(idle: TimeInterval, after limit: TimeInterval) -> TimeInterval { max(limit - idle, 1) }
 
-    /// `isDisplayHeld`: another app keeps the display on, as for a film or a call. It would be in the way.
-    public static func mayOpen(idle: TimeInterval, after limit: TimeInterval, isPlaying: Bool, isLocked: Bool, isDisplayHeld: Bool, isFullScreen: Bool, isBusy: Bool) -> Bool {
-        isPlaying && idle >= limit && !isLocked && !isDisplayHeld && !isFullScreen && !isBusy
+    /// `isDisplayHeld`: another app keeps the display on, as for a film, a call or a presentation.
+    /// It would be in the way then. A full-screen app alone isn't: many people work in one.
+    public static func mayOpen(idle: TimeInterval, after limit: TimeInterval, isPlaying: Bool, isLocked: Bool, isDisplayHeld: Bool, isBusy: Bool) -> Bool {
+        isPlaying && idle >= limit && !isLocked && !isDisplayHeld && !isBusy
     }
 }

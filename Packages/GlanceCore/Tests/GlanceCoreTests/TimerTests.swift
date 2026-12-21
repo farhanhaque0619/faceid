@@ -331,14 +331,19 @@ import Testing
 }
 
 @Suite struct SaverTests {
-    func may(idle: Double = 200, playing: Bool = true, locked: Bool = false, held: Bool = false, full: Bool = false, busy: Bool = false) -> Bool {
-        SaverRule.mayOpen(idle: idle, after: 180, isPlaying: playing, isLocked: locked, isDisplayHeld: held, isFullScreen: full, isBusy: busy)
+    func may(idle: Double = 200, playing: Bool = true, locked: Bool = false, held: Bool = false, busy: Bool = false) -> Bool {
+        SaverRule.mayOpen(idle: idle, after: 180, isPlaying: playing, isLocked: locked, isDisplayHeld: held, isBusy: busy)
     }
 
     @Test func onlyWhenItIsInNobodysWay() {
         #expect(may() && may(idle: 180))
-        #expect(!may(idle: 179) && !may(playing: false) && !may(locked: true) && !may(held: true) && !may(full: true) && !may(busy: true))
+        #expect(!may(idle: 179) && !may(playing: false) && !may(locked: true) && !may(held: true) && !may(busy: true))
         #expect(SaverRule.wait(idle: 60, after: 180) == 120 && SaverRule.wait(idle: 500, after: 180) == 1)
         #expect(!IslandPreferences().media.opensWhenIdle, "off until you want it")
+        #expect(IslandPreferences.Media.idleChoices.first == 30 && IslandPreferences().media.idleTime == 180)
+        let old = try? JSONDecoder().decode(IslandPreferences.Media.self, from: Data(#"{"opensWhenIdle":true,"idleTime":5}"#.utf8))
+        #expect(old?.idleTime == 30 && old?.opensWhenIdle == true, "never shorter than half a minute")
+        let earlier = try? JSONDecoder().decode(IslandPreferences.Media.self, from: Data(#"{"opensWhenIdle":true,"idleMinutes":1}"#.utf8))
+        #expect(earlier?.idleTime == 60, "a setting from 1.6.0 stays as it was")
     }
 }
